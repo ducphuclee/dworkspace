@@ -14,7 +14,7 @@
 // origin, this is the wrong tool — that needs the zone on Cloudflare with the
 // record proxied.
 
-const ORIGIN = "vuonuom.coolify.tuoitre.fun";
+const ORIGIN = "vuonuom.dspace.work";
 
 // Google will not switch an OAuth app to external production without a
 // reachable home page and privacy policy. The app itself has neither: every

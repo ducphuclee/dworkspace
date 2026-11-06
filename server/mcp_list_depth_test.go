@@ -41,7 +41,7 @@ func TestThePageTreeStopsAtTheDefaultDepth(t *testing.T) {
 	ws := soleWorkspace(t, s, uid)
 	deepTree(t, s, ws, uid)
 
-	out, err := s.mcpListPages(s.userByID(uid), "", 0)
+	out, err := s.mcpListPages(s.userByID(uid), "", "", 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestTheTreeSaysWhatItLeftOutAndHowToOpenIt(t *testing.T) {
 	ws := soleWorkspace(t, s, uid)
 	deepTree(t, s, ws, uid)
 
-	out, err := s.mcpListPages(s.userByID(uid), "", 0)
+	out, err := s.mcpListPages(s.userByID(uid), "", "", 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestUnderOpensOneBranch(t *testing.T) {
 	ws := soleWorkspace(t, s, uid)
 	deepTree(t, s, ws, uid)
 
-	out, err := s.mcpListPages(s.userByID(uid), "kid1", 0)
+	out, err := s.mcpListPages(s.userByID(uid), "", "kid1", 0)
 	if err != nil {
 		t.Fatalf("list under: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestAHigherDepthShowsMore(t *testing.T) {
 	ws := soleWorkspace(t, s, uid)
 	deepTree(t, s, ws, uid)
 
-	out, err := s.mcpListPages(s.userByID(uid), "", 5)
+	out, err := s.mcpListPages(s.userByID(uid), "", "", 5)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestAShallowTreeCarriesNoTruncationNotice(t *testing.T) {
 		VALUES ('p1', 'Allein', '[]', 0, ?, ?, ?, ?, 'workspace')`, now(), now(), ws, uid); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
-	out, err := s.mcpListPages(s.userByID(uid), "", 0)
+	out, err := s.mcpListPages(s.userByID(uid), "", "", 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestUnderRefusesAPageYouCannotRead(t *testing.T) {
 	deepTree(t, s, ws, uid)
 
 	other, _ := signedIn(t, s, "other@example.com")
-	if _, err := s.mcpListPages(s.userByID(other), "kid1", 0); err == nil {
+	if _, err := s.mcpListPages(s.userByID(other), "", "kid1", 0); err == nil {
 		t.Error("a stranger opened a branch of somebody else's tree")
 	}
 }
@@ -185,7 +185,7 @@ func TestDatabaseRowsAreNotListedAsPages(t *testing.T) {
 	ws := soleWorkspace(t, s, uid)
 	boardWithRows(t, s, ws, uid, 60)
 
-	out, err := s.mcpListPages(s.userByID(uid), "", 0)
+	out, err := s.mcpListPages(s.userByID(uid), "", "", 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestARowWithSubPagesStaysInTheTree(t *testing.T) {
 		VALUES ('note', 'row1', 'Notiz zur Aufgabe', '[]', 0, ?, ?, ?, ?, 'workspace')`, now(), now(), ws, uid); err != nil {
 		t.Fatalf("insert note: %v", err)
 	}
-	out, err := s.mcpListPages(s.userByID(uid), "", 4)
+	out, err := s.mcpListPages(s.userByID(uid), "", "", 4)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestTemplatesStayOutOfThePageTree(t *testing.T) {
 		VALUES ('t1', 'Vorlage Bericht', '[]', 0, ?, ?, ?, ?, 'workspace', 1)`, now(), now(), ws, uid); err != nil {
 		t.Fatalf("insert template: %v", err)
 	}
-	out, err := s.mcpListPages(s.userByID(uid), "", 0)
+	out, err := s.mcpListPages(s.userByID(uid), "", "", 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

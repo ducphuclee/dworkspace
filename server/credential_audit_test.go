@@ -192,6 +192,55 @@ func TestTheCalendarFeedNamesOnlyWhatItsSubscriberMayRead(t *testing.T) {
 	}
 }
 
+// SPEC: wiki/search.md — "drops collections that sit in private subtrees they cannot read."
+func TestCalendarFeedDoesNotNameCollectionsBehindPrivateAncestors(t *testing.T) {
+	s := testServer(t)
+	owner, _ := signedIn(t, s, "calendar-owner@example.test")
+	member, cookie := signedIn(t, s, "calendar-member@example.test")
+	ws := makeNamedWorkspace(t, s, owner, "Shared workspace")
+	s.addMember(t, ws, member, "member")
+	privateParent := s.makePage(t, ws, owner, "", "Private parent secret", `{}`)
+	if _, err := s.db.Exec(`UPDATE pages SET visibility = 'private' WHERE id = ?`, privateParent); err != nil {
+		t.Fatal(err)
+	}
+	privateCol := s.makeCollection(t, ws, owner, "Private collection secret", `[{"id":"due","name":"Due","type":"date"}]`)
+	if _, err := s.db.Exec(`UPDATE pages SET parent_id = ? WHERE id = ?`, privateParent, privateCol); err != nil {
+		t.Fatal(err)
+	}
+	readableCol := s.makeCollection(t, ws, owner, "Readable collection", `[{"id":"due","name":"Due","type":"date"}]`)
+
+	info := requestAs(t, s, cookie, "GET", "/api/ics", "")
+	if info.Code != 200 {
+		t.Fatalf("calendar info: %d %s", info.Code, info.Body.String())
+	}
+	var feedInfo struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(info.Body.Bytes(), &feedInfo); err != nil {
+		t.Fatalf("decode calendar info: %v", err)
+	}
+	i := strings.Index(feedInfo.URL, "/ics/")
+	if i < 0 {
+		t.Fatalf("no feed address: %s", info.Body.String())
+	}
+	getFeed := func(collection string) string {
+		r := httptest.NewRecorder()
+		s.ServeHTTP(r, httptest.NewRequest("GET", feedInfo.URL[i:]+"?collection="+collection, nil))
+		if r.Code != 200 {
+			t.Fatalf("calendar feed: %d %s", r.Code, r.Body.String())
+		}
+		return r.Body.String()
+	}
+	privateFeed := getFeed(privateCol)
+	if !strings.Contains(privateFeed, "BEGIN:VCALENDAR") || strings.Contains(privateFeed, "Private collection secret") || strings.Contains(privateFeed, "Private parent secret") {
+		t.Errorf("private collection title leaked through calendar name: %s", privateFeed)
+	}
+	readableFeed := getFeed(readableCol)
+	if !strings.Contains(readableFeed, "Readable collection") {
+		t.Errorf("readable collection should name its calendar: %s", readableFeed)
+	}
+}
+
 // G3. GET /api/workspaces listed every workspace of the account with its
 // name, its rules and, for admins, the pending proposal, whatever the
 // credential. list kind=workspaces withholds exactly these.

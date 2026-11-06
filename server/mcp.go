@@ -1834,15 +1834,11 @@ func (s *Server) mcpSearch(u *user, q string) (string, error) {
 // So it stops at listDepthDefault and says what it left out, with the id to ask
 // for. The shape of the fix is the same as get_page's outline: show the choice,
 // name the cost, let the caller open what it actually wants.
-func (s *Server) mcpListPages(u *user, under string, depth int) (string, error) {
-	wsID := ""
+func (s *Server) mcpListPages(u *user, wsID, under string, depth int) (string, error) {
 	if depth <= 0 {
 		depth = listDepthDefault
 	}
 	userID := u.ID
-	if under != "" && !s.canRead(userID, under) {
-		return "", fmt.Errorf("page %q not found", under)
-	}
 	ws := s.scopeWorkspacesFor(u, s.visibleWorkspaces(userID))
 	if wsID != "" {
 		scoped, err := s.mcpWorkspaceScope(u, wsID)
@@ -1850,6 +1846,22 @@ func (s *Server) mcpListPages(u *user, under string, depth int) (string, error) 
 			return "", err
 		}
 		ws = scoped
+	}
+	if under != "" {
+		var underWS string
+		if err := s.db.QueryRow(`SELECT workspace_id FROM pages WHERE id = ? AND trashed_at IS NULL`, under).Scan(&underWS); err != nil || !s.canRead(userID, under) {
+			return "", fmt.Errorf("page %q not found", under)
+		}
+		inScope := false
+		for _, id := range ws {
+			if id == underWS {
+				inScope = true
+				break
+			}
+		}
+		if !inScope {
+			return "", fmt.Errorf("page %q not found", under)
+		}
 	}
 	if len(ws) == 0 {
 		return "No pages yet.", nil
@@ -1976,7 +1988,7 @@ func (s *Server) mcpListPages(u *user, under string, depth int) (string, error) 
 	} else if len(ws) == 1 {
 		// One workspace: a heading naming the only place anything could be adds
 		// a line and tells nobody anything.
-		walk("", "", depth)
+		walk("ws:"+ws[0], "", depth)
 	} else {
 		seen := map[string]bool{}
 		for _, n := range all {
@@ -1992,7 +2004,7 @@ func (s *Server) mcpListPages(u *user, under string, depth int) (string, error) 
 				name = "Untitled workspace"
 			}
 			fmt.Fprintf(&b, "%s (workspace_id: %s)\n", name, n.ws)
-			for _, r := range children[""] {
+			for _, r := range children["ws:"+n.ws] {
 				if r.ws != n.ws {
 					continue
 				}

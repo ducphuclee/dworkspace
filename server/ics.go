@@ -184,16 +184,23 @@ func (s *Server) handleICSFeed(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	name := "dworkspace"
 	inScope := func(wsID string) bool {
-		for _, w := range ws { if w == wsID { return true } }
+		for _, w := range ws {
+			if w == wsID {
+				return true
+			}
+		}
 		return false
 	}
 	if scopeCol != "" {
 		// The calendar's NAME is what the subscriber sees in their app, so it
 		// says which collection or workspace this feed is — three feeds called
 		// "dworkspace" would be indistinguishable there.
-		var title string
-		s.db.QueryRow(`SELECT title FROM pages WHERE id = ?`, scopeCol).Scan(&title)
-		if title != "" {
+		// Only name a collection the subscriber may read. The title was looked up
+		// for any id, so the calendar name gave away page titles even though the
+		// rows below were checked.
+		var title, colWS string
+		s.db.QueryRow(`SELECT title, workspace_id FROM pages WHERE id = ?`, scopeCol).Scan(&title, &colWS)
+		if title != "" && inScope(colWS) && !s.forbiddenPrivateAncestor(userID, scopeCol, colWS) {
 			name = "dworkspace · " + title
 		}
 	} else if scopeWS != "" && inScope(scopeWS) {

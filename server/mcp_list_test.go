@@ -103,6 +103,7 @@ func TestNoToolNamesAVanishedListTool(t *testing.T) {
 	}
 }
 
+// SPEC: wiki/mcp-tools.md § List — "workspace_id narrows **pages**, **templates**, **tags** and **files** to that workspace".
 // workspace_id narrows the page tree and the templates, and without it every
 // workspace gets a heading, so two databases of the same name in two
 // workspaces can be told apart (#111).
@@ -112,35 +113,65 @@ func TestListPagesNarrowsToTheWorkspace(t *testing.T) {
 	u := &user{ID: uid}
 	a, b := makeWorkspace(t, s, uid), makeWorkspace(t, s, uid)
 	ids := map[string]string{}
+	templateIDs := map[string]string{}
 	for _, ws := range []string{a, b} {
-		id := newID()
-		ids[ws] = id
-		if _, err := s.db.Exec(`INSERT INTO pages (id, title, content, position, created_at, updated_at, workspace_id, owner_id, visibility, type, is_template)
-			VALUES (?, 'Tasks', '[]', 0, ?, ?, ?, ?, 'workspace', 'doc', 1)`, id, now(), now(), ws, uid); err != nil {
-			t.Fatalf("insert: %v", err)
+		ids[ws] = s.makePage(t, ws, uid, "", "Tasks", "{}")
+		templateIDs[ws] = s.makePage(t, ws, uid, "", "Template", "{}")
+		if _, err := s.db.Exec(`UPDATE pages SET is_template = 1 WHERE id = ?`, templateIDs[ws]); err != nil {
+			t.Fatalf("mark template: %v", err)
 		}
 	}
 	for ws, other := range map[string]string{a: b, b: a} {
 		for _, kind := range []string{"pages", "templates"} {
-			out, err := s.mcpList(u, kind, ws, "")
+			out, err := s.mcpList(u, kind, ws, "", 0)
 			if err != nil {
 				t.Fatalf("%s in %s: %v", kind, ws, err)
 			}
-			if !strings.Contains(out, ids[ws]) || strings.Contains(out, ids[other]) {
+			want, foreign := ids[ws], ids[other]
+			if kind == "templates" {
+				want, foreign = templateIDs[ws], templateIDs[other]
+			}
+			if !strings.Contains(out, want) || strings.Contains(out, foreign) {
 				t.Errorf("%s with workspace_id %s:\n%s", kind, ws, out)
 			}
 		}
 	}
-	all, err := s.mcpList(u, "pages", "", "")
+	all, err := s.mcpList(u, "pages", "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, ws := range []string{a, b} {
-		if !strings.Contains(all, "(workspace_id: "+ws+")\n- Tasks (id: "+ids[ws]+")") {
-			t.Errorf("the page of %s is not under its workspace's heading:\n%s", ws, all)
+		heading := "(workspace_id: " + ws + ")"
+		headingAt := strings.Index(all, heading)
+		if headingAt < 0 {
+			t.Errorf("missing workspace heading for %s:\n%s", ws, all)
+			continue
+		}
+		pageAt := strings.Index(all, "Tasks (id: "+ids[ws]+")")
+		if pageAt < 0 {
+			t.Errorf("missing page %s:\n%s", ids[ws], all)
+			continue
+		}
+		end := len(all)
+		for _, other := range []string{a, b} {
+			if other == ws {
+				continue
+			}
+			if next := strings.Index(all[headingAt+len(heading):], "(workspace_id: "+other+")"); next >= 0 {
+				end = headingAt + len(heading) + next
+			}
+		}
+		if pageAt <= headingAt || pageAt >= end {
+			t.Errorf("page %s is not under workspace %s heading:\n%s", ids[ws], ws, all)
 		}
 	}
-	if _, err := s.mcpList(u, "pages", newID(), ""); err == nil {
-		t.Error("a workspace the caller is not a member of was listed")
+	for _, kind := range []string{"pages", "templates"} {
+		if _, err := s.mcpList(u, kind, newID(), "", 0); err == nil {
+			t.Errorf("%s accepted a workspace the caller is not a member of", kind)
+		}
+	}
+	// SPEC: wiki/mcp-tools.md § List — "workspace_id narrows **pages**, **templates**, **tags** and **files** to that workspace".
+	if _, err := s.mcpList(u, "pages", a, ids[b], 0); err == nil {
+		t.Fatal("pages accepted an under page from outside the requested workspace")
 	}
 }

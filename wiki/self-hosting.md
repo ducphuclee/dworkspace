@@ -143,7 +143,7 @@ make build     # frontend, then backend
 ```
 
 Needs Go 1.25, which is what `go.mod` requires. The frontend is built with
-Node 20 in the container image and in the release workflow; no minimum Node
+Node 22 in the container image and in the release workflow; no minimum Node
 version is declared anywhere, so that is what has been proven rather than a
 floor.
 
@@ -423,7 +423,7 @@ A clean shutdown prints `received terminated, shutting down…`, then
 
 ```
 GET /api/health
-{"status":"ok","version":"1.6.16"}
+{"status":"ok","version":"v1.1.7"}
 ```
 
 No credential needed. It **pings the database**, so it distinguishes a
@@ -432,8 +432,8 @@ the response is `503` with `{"status":"unavailable"}`. Point an uptime monitor,
 a Docker health check or an orchestrator at it.
 
 One inconsistency to know about when you compare strings: a release **binary**
-is stamped with the tag as written (`v1.6.16`), while the **container image** is
-stamped without the leading `v` (`1.6.16`). Same release, two spellings.
+is stamped with the tag as written (`v1.1.7`), while the **container image** is
+stamped without the leading `v` (`1.1.7`). Same release, two spellings.
 
 Instance settings → **Maintenance** shows the same facts in the browser:
 *Version* (with the Go version and the OS/arch it was built for), *Uptime*,
@@ -516,6 +516,15 @@ DWORKSPACE_DATA=/opt/dworkspace/data dworkspace backup /var/backups/dworkspace-$
 This is **safe against a running instance**: it opens its own read connection,
 which WAL mode allows. That makes it a cron job rather than an outage. The admin
 dialog says the same: *"For automatic backups, run `./dworkspace backup` from cron."*
+
+**Check its exit status.** A file under `files/` that cannot be read (wrong
+owner, mode 000) is left out, everything else still goes into the archive, and
+the command ends with status 1 and names the file: *"backup written to …, but
+incomplete: 1 file(s) could not be read and are not in the archive:
+files/…"*. Any other failure, a full disk for one, removes the half-written
+archive and also ends with status 1. Only a complete archive prints *"Backup
+written to …"* and exits 0. The download in the admin dialog refuses an
+incomplete archive instead and writes the file names to the server log.
 
 Watch the free space on the **destination** filesystem. The snapshot is written
 uncompressed next to the destination as `<destination>.db.tmp` first and only

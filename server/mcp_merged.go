@@ -71,14 +71,25 @@ func (s *Server) mcpRevisions(u *user, pageID, action, revisionID string, limit 
 
 // mcpComments replaces get_comments, add_comment and resolve_comment.
 // delete_comment stays its own tool: see the note at the top of this file.
-func (s *Server) mcpComments(u *user, pageID, action, body, blockID, commentID string, resolved *bool) (string, error) {
+func (s *Server) mcpComments(u *user, pageID, action, body, blockID, commentID, agent, label string, resolved *bool) (string, error) {
 	switch action {
 	case "", "list":
 		list, err := s.pageComments(pageID)
 		if err != nil {
 			return "", err
 		}
-		out, err := json.Marshal(list)
+		type quotedComment struct {
+			commentJSON
+			Quote string `json:"quote,omitempty"`
+		}
+		comments := make([]quotedComment, 0, len(list))
+		for _, c := range list {
+			// Agents need the passage, not the collaborative editor's positions.
+			quote := commentQuote(c.Anchor)
+			c.Anchor = nil
+			comments = append(comments, quotedComment{c, quote})
+		}
+		out, err := json.Marshal(comments)
 		if err != nil {
 			return "", err
 		}
@@ -100,7 +111,7 @@ func (s *Server) mcpComments(u *user, pageID, action, body, blockID, commentID s
 		// comment. Without resolving it to its page, a guessed comment id would
 		// write into somebody else's workspace.
 		pid, ok := s.commentPage(commentID)
-		if !ok || !s.canWrite(u.ID, pid) {
+		if !ok || !s.canWrite(u.ID, pid) || !s.credentialMayEnter(u, s.pageWorkspace(pid)) {
 			return "", fmt.Errorf("comment %q not found", commentID)
 		}
 		want := action == "resolve"
@@ -166,7 +177,7 @@ func (s *Server) mcpSetTrashed(pageID string, trashed *bool) (string, error) {
 // than two tools that answer the same question at different zoom levels.
 func (s *Server) mcpGetLinks(u *user, pageID, wsID string, kinds []string, includeNodes bool) (string, error) {
 	if pageID != "" {
-		out, err := s.mcpBacklinks(u.ID, pageID)
+		out, err := s.mcpBacklinks(u, pageID)
 		if err != nil {
 			return "", err
 		}

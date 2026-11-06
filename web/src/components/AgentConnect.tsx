@@ -55,9 +55,15 @@ const img = (file: string, mono = false) => (
 
 // Hints live apart from the agent table so that t() runs at render time —
 // a module-level constant would freeze whatever language was active at import.
+//
+// A hint names another product's menus, and those move: Claude's custom
+// connectors left Settings for Customize (#115). Its words follow Anthropic's
+// help article on custom connectors (support.claude.com, article 11175166),
+// and the catalogs use that article's own translations, since those are the
+// labels Claude shows in that language.
 const agentHint = (id: string): string =>
   ({
-    'claude-app': t('Settings → Connectors → “Add custom connector”: paste the URL, nothing else.'),
+    'claude-app': t('Customize → Connectors → “+ Add” → “Add custom connector”: a name and the URL, nothing else.'),
     'claude-code': t('One command in the terminal and you are done.'),
     chatgpt: t('Settings → Connectors (Developer Mode): paste the URL.'),
     codex: t('Add it to ~/.codex/config.toml.'),
@@ -67,6 +73,11 @@ const agentHint = (id: string): string =>
     gemini: t('Add it to ~/.gemini/settings.json.'),
     other: t('Any MCP-capable client (streamable HTTP).'),
   })[id] ?? '';
+
+// The one entry that is a description rather than a product's name, so the one
+// entry that gets translated. AGENTS itself is a module constant, where t() would
+// resolve once and keep that language forever.
+const agentName = (a: AgentDef) => (a.id === 'other' ? t('Other agent') : a.name);
 
 const AGENTS: AgentDef[] = [
   {
@@ -287,14 +298,14 @@ export default function AgentConnectModal({
                 onClick={() => setAgent(a)}
               >
                 <span className="agent-logo">{a.logo}</span>
-                <span className="agent-name">{a.name}</span>
+                <span className="agent-name">{agentName(a)}</span>
               </button>
             ))}
           </div>
 
           <div className="conf-block agent-snippet">
             <div className="conf-head">
-              <span>{agent.name}: {agentHint(agent.id)}</span>
+              <span>{agentName(agent)}: {agentHint(agent.id)}</span>
               <button className="btn-sm" onClick={copy}>
                 {copied ? <Check size={13} /> : <Copy size={13} />} {t('Copy')}
               </button>

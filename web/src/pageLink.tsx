@@ -103,3 +103,5 @@ export const dworkspaceSchema =
   });
 
 export type DworkspaceEditor = typeof dworkspaceSchema.BlockNoteEditor;
+
+export type SaltEditor = DworkspaceEditor;

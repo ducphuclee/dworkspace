@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // filterConditionSchema is one filter condition as agents are shown it, in
@@ -20,9 +21,9 @@ func filterConditionSchema() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{
 		"property": map[string]any{"type": "string", "description": "Property id from get_collection"},
 		"op":       map[string]any{"type": "string", "description": "is (default) | is_not | contains | gt | lt | between | is_empty | is_not_empty"},
-		"value":    map[string]any{"type": "string", "description": "Compared value; ignored for is_empty/is_not_empty. For between, the LOWER bound."},
+		"value":    map[string]any{"type": "string", "description": "Compared value; ignored for is_empty/is_not_empty. For between, the LOWER bound. On a date property this also takes a relative day: today, yesterday, tomorrow, or today with an offset like today-1M (a month ago) or today+7d. The word is resolved on the day the query runs, so a saved view stays live. On a person property, @me (with is or is_not) is whoever asks: the account your key or sign-in belongs to, and in a saved view whoever opens it."},
 		"values":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Several values for is/is_not: \"status is any of open, waiting\" as ONE condition. Use instead of value, not beside it."},
-		"value2":   map[string]any{"type": "string", "description": "Upper bound of between, inclusive. A date range is value..value2."}}}
+		"value2":   map[string]any{"type": "string", "description": "Upper bound of between, inclusive. A date range is value..value2. Relative days work here too, e.g. between today-1M and today."}}}
 }
 
 func bytesTrimSpace(b []byte) []byte { return bytes.TrimSpace(b) }
@@ -116,6 +117,82 @@ func wrapWorkspaceRules(rules string) string {
 		"----- BEGIN WORKSPACE RULES -----\n" +
 		rules +
 		"\n----- END WORKSPACE RULES -----"
+}
+
+// readTools are the agent tools a read-only token may call. Every other tool
+// in the catalogue writes, apart from the two that decide by their action
+// (revisions and comments, see mcpCall).
+//
+// The list used to name the WRITING tools instead, and a tool missing from it
+// reached read-only tokens unchecked: save_as_template was missing, and a
+// read-only token created templates with it. Named this way round, a tool
+// somebody forgets here is refused to a read-only token, which is a bug
+// report rather than a hole. TestReadOnlyTokenWritesNothing walks the whole
+// catalogue.
+//
+// The same list sets every tool's readOnlyHint (see init below), so what a
+// client is told a tool does and what a read-only token may call can't
+// disagree.
+var readTools = map[string]bool{
+	"list": true, "search": true, "get_page": true, "query_rows": true,
+	"get_collection": true, "get_links": true, "whoami": true,
+	"get_workspace": true, "get_permissions": true, "get_import_status": true,
+}
+
+// The MCP annotations of the writing tools. readOnlyHint is not among them:
+// init takes it from readTools. destructiveHint is stated on every one,
+// because a client that finds none assumes the tool destroys.
+var (
+	adds       = map[string]any{"destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
+	sets       = map[string]any{"destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
+	overwrites = map[string]any{"destructiveHint": true, "idempotentHint": false, "openWorldHint": false}
+	removes    = map[string]any{"destructiveHint": true, "idempotentHint": true, "openWorldHint": false}
+	fetches    = map[string]any{"destructiveHint": false, "idempotentHint": false, "openWorldHint": true}
+)
+
+// init gives every tool its readOnlyHint from readTools. A read tool declares
+// nothing in the catalogue; a writing tool gets a copy of its set, so the
+// shared sets above stay as they are.
+//
+// The same loop declares idempotency_key on every writing tool, for the same
+// reason: mcpCall honours the key on exactly those, and a client that sends
+// only the arguments a schema declares could not use it otherwise. For note it
+// is the only protection against a duplicate, since a note cannot be removed
+// (#119).
+func init() {
+	for _, t := range mcpTools {
+		if readTools[t["name"].(string)] {
+			t["annotations"] = map[string]any{"readOnlyHint": true, "openWorldHint": false}
+			continue
+		}
+		a := map[string]any{"readOnlyHint": false}
+		declared, _ := t["annotations"].(map[string]any)
+		for k, v := range declared {
+			a[k] = v
+		}
+		t["annotations"] = a
+		if schema, ok := t["inputSchema"].(map[string]any); ok {
+			props, _ := schema["properties"].(map[string]any)
+			if props == nil {
+				props = map[string]any{}
+				schema["properties"] = props
+			}
+			props["idempotency_key"] = idempotencyKeyProp
+		}
+	}
+}
+
+var idempotencyKeyProp = map[string]any{"type": "string",
+	"description": "Optional. Send the same key again when you retry this call: a key that was already used returns the first answer and writes nothing a second time."}
+
+// isMCPTool reports whether the catalogue has a tool of that name.
+func isMCPTool(name string) bool {
+	for _, t := range mcpTools {
+		if t["name"] == name {
+			return true
+		}
+	}
+	return false
 }
 
 var mcpTools = []map[string]any{
@@ -216,7 +293,8 @@ var mcpTools = []map[string]any{
 			"required": []string{"page_id"}},
 	},
 	{
-		"name": "save_as_template",
+		"name":        "save_as_template",
+		"annotations": adds,
 		"description": "Save an existing page (with its subtree) as a template. This SNAPSHOTS it: " +
 			"the copy becomes the template and the page stays a normal page, so later edits to it " +
 			"do not change what the template offers.",
@@ -226,6 +304,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "upload_file",
+		"annotations": adds,
 		"description": "Upload a file (e.g. a PDF) from base64 data. If page_id is given, the file is attached to that page as a block; PDF text becomes searchable.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -248,11 +327,13 @@ var mcpTools = []map[string]any{
 				"sort":   map[string]any{"type": "string", "description": "propertyId:asc or propertyId:desc"},
 				"limit":  map[string]any{"type": "integer", "description": "Max rows (default 50, max 500)"},
 				"offset": map[string]any{"type": "integer"},
+				"today":  map[string]any{"type": "string", "description": "Your current day as YYYY-MM-DD, used to resolve relative date words (today, today-1M). Omit it and the server resolves against its own day instead, which can differ near midnight."},
 			},
 			"required": []string{"page_id"}},
 	},
 	{
 		"name":        "set_properties",
+		"annotations": sets,
 		"description": "Set typed property values on a database row (a page that is a child of a database). Only the given properties are changed (field-level merge); set a value to null to clear it. Use get_collection first for property ids and select option ids.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -263,6 +344,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "create_database",
+		"annotations": adds,
 		"description": "Create a new database (collection) page with a property schema. schema is an array of {id,name,type,...} property definitions (types: " + propTypeList() + "). If omitted, a default Status board is created.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -283,6 +365,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "update_schema",
+		"annotations": overwrites,
 		"description": "Add or change properties on a database. MERGES — properties you do not mention stay untouched. Pass an existing id to change that property, omit the id to add a new one. Removing a property keeps the values in the rows, so re-adding it brings them back.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -295,6 +378,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "delete_view",
+		"annotations": removes,
 		"description": "Delete a view from a database. The last remaining view cannot be deleted.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -305,6 +389,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "create_rows",
+		"annotations": adds,
 		"description": "Create many database rows in ONE call (max 200) instead of one call per row. Each row: {title, icon?, properties?}. Call get_collection first for property ids.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -327,6 +412,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "delete_comment",
+		"annotations": removes,
 		"description": "Delete a comment permanently.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{"comment_id": map[string]any{"type": "string"}},
@@ -397,6 +483,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "comments",
+		"annotations": adds,
 		"description": "Comments on a page. action: list (the default) | add | resolve | reopen. Deleting has its own tool, deliberately — it should be a choice, not an enum value you land on by mistake.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -405,11 +492,14 @@ var mcpTools = []map[string]any{
 				"body":       map[string]any{"type": "string", "description": "add only: the comment text. To notify someone, name them as @[Display Name](userId) — get userId from get_workspace's member list; a plain \"@name\" is not a mention and notifies nobody."},
 				"block_id":   map[string]any{"type": "string", "description": "add only: attach the comment to one block instead of the page."},
 				"comment_id": map[string]any{"type": "string", "description": "resolve and reopen only."},
+				"agent":      map[string]any{"type": "string", "description": "add only: which agent you are, one of " + knownAgentList() + ". Shown beside the comment with the account it came through, as on the note trail."},
+				"label":      map[string]any{"type": "string", "description": "add only: what you call yourself, when that is not the key above (e.g. \"Claude Code\"), same as in note and working_on."},
 			},
 			"required": []string{"page_id"}},
 	},
 	{
 		"name":        "set_sharing",
+		"annotations": overwrites,
 		"description": "Turn a page's public read-only link on or off. public=true mints a link anyone can open WITHOUT signing in, so only do it when the user asked; sharing again replaces the previous link. public=false revokes it.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -422,6 +512,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "set_trashed",
+		"annotations": sets,
 		"description": "Move a page to the trash, or bring it back. Both directions are reversible — the page keeps existing — which is why this is one tool and not two. It takes the whole sub-tree with it.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -444,7 +535,8 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "set_view",
-		"description": "Create a view on a database, or change one. Without view_id it creates (type is then required); with view_id it MERGES into the existing view — what you do not pass stays as it is. A board needs group_by (a select OR relation property); a calendar and a timeline need date_prop. A view's type cannot be changed: delete it and create the new one. Call get_collection for the ids.",
+		"annotations": adds,
+		"description": "Create a view on a database, or change one. Without view_id it creates (type is then required); with view_id it MERGES into the existing view — what you do not pass stays as it is. A board needs group_by (a select, a multiselect or a relation property; a row with several tags appears under each of them); a calendar and a timeline need date_prop. A view's type cannot be changed: delete it and create the new one. Call get_collection for the ids.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
 				"page_id":       map[string]any{"type": "string"},
@@ -454,7 +546,7 @@ var mcpTools = []map[string]any{
 				"group_by":      map[string]any{"type": "string", "description": "board: the property to group columns by. Pass \"\" to clear."},
 				"date_prop":     map[string]any{"type": "string", "description": "calendar/timeline: the date property"},
 				"end_date_prop": map[string]any{"type": "string", "description": "timeline: optional end date, otherwise one-day bars"},
-				"filters":       map[string]any{"type": "array", "items": filterConditionSchema(), "description": "Conditions ANDed together, shaped like query_rows' filter. A board people actually work in usually needs one: without \"status is_not done\" the finished column grows forever and pushes the work aside. Pass [] to clear. A view keeps flat filters only, because that is all the interface shows; OR groups work in query_rows."},
+				"filters":       map[string]any{"type": "array", "items": filterConditionSchema(), "description": "Conditions ANDed together, shaped like query_rows' filter. A board people actually work in usually needs one: without \"status is_not done\" the finished column grows forever and pushes the work aside. Pass [] to clear. A view keeps flat filters only, because that is all the interface shows; OR groups work in query_rows. On a date property a value can be a relative day (today, yesterday, tomorrow, today-1M), resolved on the day each query runs."},
 				"sort":          map[string]any{"type": "string", "description": "\"propertyId:asc\" or \"propertyId:desc\", the same spelling query_rows uses. Pass \"\" to clear."},
 				"hidden":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Property ids to hide in this view. Pass [] to show all."},
 			},
@@ -479,11 +571,12 @@ var mcpTools = []map[string]any{
 			"required": []string{"page_id"}},
 	},
 	{
-		"name": "note",
+		"name":        "note",
+		"annotations": adds,
 		"description": "Drop a note on a page while you work — one line, no title, no place to choose. It joins that page's raw trail, in order, with the time you wrote it. " +
 			"Use it for what a write-up loses: the approach you tried and dropped, the thing that surprised you, the number you looked up, why you did NOT take the obvious road. Write it AS it happens; that is the whole value. " +
 			"A note can never be edited or removed, by you or anyone — that is what makes it worth reading later, because you wrote it before you knew how it would end. Correct a wrong one by adding another that says so. " +
-			"Everyone who may read the page sees the trail; a person can discard the whole of it deliberately. " +
+			"Everyone who may read the page sees the trail, and so do you: get_page with include_notes reads it back, so look there before you report what another helper may already have reported. A person can discard the whole trail deliberately. " +
 			"This is not working_on: that says you are here now, this leaves something behind.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -507,6 +600,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "propose_workspace_rules",
+		"annotations": overwrites,
 		"description": "Submit a DRAFT of workspace rules (working conventions: naming, structure, where content goes, what to leave alone). Workspace admins only — the tool refuses a token whose account is not an admin of the workspace, so do not raise rules with a non-admin user at all. The draft never becomes active by itself: the admin reviews and applies it in the browser, and that review cannot be skipped over MCP. Only propose when the user asked for rules or agreed to your draft; keep them short and imperative. An empty string withdraws your own pending draft. A new draft replaces the pending one.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -524,6 +618,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "embed_database",
+		"annotations": adds,
 		"description": "Embed an existing database INTO a document, at the end of its content. The document keeps its own text above and below — use this instead of creating a separate intro page next to a database. Only a reference is stored: the database stays one object in one place, and the same database can appear in several documents.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -560,6 +655,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "duplicate_page",
+		"annotations": adds,
 		"description": "Duplicate a page and its entire sub-tree (a deep copy placed next to the original). Returns the new page id.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
@@ -911,9 +1007,12 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			Values              []string `json:"values"`
 			Value2              string   `json:"value2"`
 		} `json:"filter_groups"`
-		Sort       *string         `json:"sort"`
-		Limit      int             `json:"limit"`
-		Offset     int             `json:"offset"`
+		Sort   *string `json:"sort"`
+		Limit  int     `json:"limit"`
+		Offset int     `json:"offset"`
+		// The agent's current day (YYYY-MM-DD) for relative date words in
+		// query_rows. Empty means the server resolves against its own day.
+		Today      string          `json:"today"`
 		Properties json.RawMessage `json:"properties"`
 		Schema     json.RawMessage `json:"schema"`
 		Body       string          `json:"body"`
@@ -927,6 +1026,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 		Multimodal  bool      `json:"multimodal"`
 		// get_page absorbed export_markdown; its flag reads better as this.
 		IncludeChildren bool  `json:"include_children"`
+		IncludeNotes    bool  `json:"include_notes"`
 		Favorite        *bool `json:"favorite"`
 		// Agent parity A2.
 		RemoveProperties []string `json:"remove_properties"`
@@ -1071,13 +1171,19 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 		}
 	}()
 
-	// A read-only API token may call only the read tools (Q12).
-	if mutating && u.TokenScope == "read" {
+	// A read-only API token may call only the read tools (Q12). A name that is
+	// no tool at all gets the plain answer below, not this one.
+	if mutating && u.TokenScope == "read" && isMCPTool(name) {
 		return "", fmt.Errorf("this API token is read-only; %q requires a write token", name)
 	}
 	idemKey := ""
 	if mutating && args.IdempotencyKey != "" {
-		idemKey = userID + ":" + name + ":" + args.IdempotencyKey
+		// Per CREDENTIAL, not per account: a cached reply comes back before any
+		// gate below runs, so a key two credentials of one person happened to
+		// share handed the narrower one the wider one's answer (a public link to
+		// a page it may not read, say). Kind and workspace list are what the
+		// gates look at; two credentials alike in both may share a reply.
+		idemKey = userID + ":" + u.TokenKind + ":" + strings.Join(u.TokenWorkspaces, ",") + ":" + name + ":" + args.IdempotencyKey
 		if cached, ok := s.idempotentResult(idemKey); ok {
 			return cached, nil
 		}
@@ -1157,6 +1263,13 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			}
 			return wrapUntrusted(res), nil
 		case "get_page":
+			trail := ""
+			if args.IncludeNotes {
+				var err error
+				if trail, err = s.noteTrailMarkdown(args.PageID); err != nil {
+					return "", err
+				}
+			}
 			// include_children replaces the old export_markdown, which was the
 			// same read with a flag on it.
 			if args.IncludeChildren || args.Recursive {
@@ -1164,7 +1277,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 				if err != nil {
 					return "", err
 				}
-				return wrapUntrusted(out), nil
+				return wrapUntrusted(out + trail), nil
 			}
 			p, err := s.getPage(args.PageID)
 			if err == sql.ErrNoRows {
@@ -1178,7 +1291,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 				if err != nil {
 					return "", err
 				}
-				return wrapUntrusted(md), nil
+				return wrapUntrusted(md + trail), nil
 			}
 			if args.Multimodal {
 				return wrapUntrusted(string(p.Content)), nil
@@ -1338,7 +1451,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			// Without resolving the comment to its page, a guessed id would write
 			// into somebody else's workspace.
 			pid, ok := s.commentPage(args.CommentID)
-			if !ok || !s.canWrite(userID, pid) {
+			if !ok || !s.canWrite(userID, pid) || !s.credentialMayEnter(u, s.pageWorkspace(pid)) {
 				return "", fmt.Errorf("comment %q not found", args.CommentID)
 			}
 			return s.mcpDeleteComment(args.CommentID)
@@ -1497,12 +1610,16 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			if args.Sort != nil {
 				sort = *args.Sort
 			}
-			return s.mcpQueryRows(u, args.PageID, filters, parsed, sort, args.Limit, args.Offset)
+			var today time.Time
+			if day, ok := parseTodayParam(args.Today); ok {
+				today = day
+			}
+			return s.mcpQueryRows(u, args.PageID, filters, parsed, sort, args.Limit, args.Offset, today)
 		case "set_properties":
 			// One row or many. With updates the central page check does not bite,
 			// so the permissions of EVERY row are checked inside the function.
 			if len(args.Updates) > 0 {
-				return s.mcpBatchSetProperties(userID, args.Updates)
+				return s.mcpBatchSetProperties(u, args.Updates)
 			}
 			return s.mcpSetProperties(args.PageID, args.Properties, u)
 		case "create_database":
@@ -1521,7 +1638,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			if err := s.mcpConfirmPageWorkspace(u, args.WorkspaceID, args.PageID, "that page"); err != nil {
 				return "", err
 			}
-			nid, err := s.duplicatePage(args.PageID, userID, false, false)
+			nid, err := s.duplicatePage(args.PageID, userID, false, false, strings.TrimSpace(args.Title))
 			if err != nil {
 				return "", err
 			}
@@ -1538,7 +1655,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 		case "proposals":
 			return s.mcpProposals(u, args.PageID, args.Action, args.ProposalID, args.Markdown, args.ProposedTitle, args.Summary)
 		case "comments":
-			return s.mcpComments(u, args.PageID, args.Action, args.Body, args.BlockID, args.CommentID, args.Resolved)
+			return s.mcpComments(u, args.PageID, args.Action, args.Body, args.BlockID, args.CommentID, args.Agent, args.Label, args.Resolved)
 		case "set_sharing":
 			return s.mcpSetSharing(requestBase{publicBase}, args.PageID, args.Public, args.ExpiresInDays, args.Password)
 		case "set_trashed":
@@ -1601,8 +1718,8 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 		// happened.
 		if name != "working_on" && name != "note" && name != "set_properties" && name != "proposals" && name != "skill_push" && name != "create_page" && !(name == "write_content" && args.Mode == "replace") {
 			ws := s.pageWorkspace(args.PageID)
-			if ws == "" { // create_page has no page_id arg — attribute to the actor's workspace
-				ws = s.userDefaultWorkspace(userID)
+			if ws == "" {
+				ws = s.mcpAuditWorkspace(u, name, parentID, args.DatabaseID, args.TemplateID, args.WorkspaceID, result)
 			}
 			s.audit("agent", userID, u.Name+" (MCP)", name, args.PageID, ws, result)
 		}
@@ -1612,6 +1729,46 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 		s.fireMCPWebhooks(name, args.Action, args.PageID, args.Trashed, args.Updates, result)
 	}
 	return result, err
+}
+
+// mcpAuditWorkspace names the workspace a call that names no page wrote into,
+// so its log entry lands in THAT workspace's log. All of them used to land in
+// the account's default workspace, with the tool's reply as the detail, and
+// create_page's reply is the new page's title: a page an agent made in one
+// workspace stood by name in another's log, readable by its members and by
+// every credential narrowed to it.
+//
+// The order is the one the tools themselves follow: a template decides over a
+// parent (create_page), a database over a parent (import_url), and either over
+// a named workspace. "" (no workspace) for what belongs to none, a page-less
+// upload for one.
+func (s *Server) mcpAuditWorkspace(u *user, tool, parentID, databaseID, templateID, wsID, reply string) string {
+	switch {
+	case templateID != "":
+		return s.pageWorkspace(templateID)
+	case databaseID != "":
+		return s.pageWorkspace(databaseID)
+	case parentID != "":
+		return s.pageWorkspace(parentID)
+	case wsID != "":
+		return wsID
+	}
+	switch tool {
+	case "create_page", "create_database", "import_url":
+		// Where mcpCreateWorkspaceTarget puts something new without a parent.
+		return s.createWorkspaceFor(u)
+	case "propose_workspace_rules":
+		return s.defaultWorkspaceFor(u)
+	case "workspace":
+		// A new workspace: its own log. The reply carries the id, the same way
+		// blueprintWorkspace reads it.
+		if i := strings.LastIndex(reply, "with id "); i >= 0 {
+			if f := strings.Fields(reply[i+len("with id "):]); len(f) > 0 {
+				return f[0]
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Server) mcpSearch(u *user, q string) (string, error) {
@@ -1629,7 +1786,7 @@ func (s *Server) mcpSearch(u *user, q string) (string, error) {
 	// the whole thing.
 	hits := s.searchChunks(userID, ftsMatch(q), ws, 20)
 	if len(hits) == 0 {
-		hits = s.searchPagesFallback(userID, ftsMatch(q), ws, 20)
+		hits = append(hits, s.searchWholePages(userID, ftsMatch(q), ws, 20-len(hits), map[string]bool{})...)
 	}
 	// Which workspace each hit is in, when there is more than one it could be.
 	// Two pages of the same name in two workspaces came back as two identical
@@ -1678,6 +1835,7 @@ func (s *Server) mcpSearch(u *user, q string) (string, error) {
 // for. The shape of the fix is the same as get_page's outline: show the choice,
 // name the cost, let the caller open what it actually wants.
 func (s *Server) mcpListPages(u *user, under string, depth int) (string, error) {
+	wsID := ""
 	if depth <= 0 {
 		depth = listDepthDefault
 	}
@@ -1686,6 +1844,13 @@ func (s *Server) mcpListPages(u *user, under string, depth int) (string, error) 
 		return "", fmt.Errorf("page %q not found", under)
 	}
 	ws := s.scopeWorkspacesFor(u, s.visibleWorkspaces(userID))
+	if wsID != "" {
+		scoped, err := s.mcpWorkspaceScope(u, wsID)
+		if err != nil {
+			return "", err
+		}
+		ws = scoped
+	}
 	if len(ws) == 0 {
 		return "No pages yet.", nil
 	}
@@ -1729,9 +1894,10 @@ func (s *Server) mcpListPages(u *user, under string, depth int) (string, error) 
 		all = append(all, n)
 		ids[n.id] = true
 	}
+	// A page whose parent is out of sight is a root of its own workspace.
 	children := map[string][]node{}
 	for _, n := range all {
-		key := ""
+		key := "ws:" + n.ws
 		if n.parent != nil && ids[*n.parent] {
 			key = *n.parent
 		}

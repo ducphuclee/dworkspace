@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Calendar subscription (Welle 22): a stable per-user token grants a read-only
+// Calendar subscription (W22): a stable per-user token grants a read-only
 // iCalendar feed of every date-typed property across the collections the user
 // can read. Calendar apps (Apple/Google/Outlook) poll GET /ics/{token}.ics; no
 // login, the token IS the credential (like a share link).
@@ -183,6 +183,10 @@ func (s *Server) handleICSFeed(w http.ResponseWriter, r *http.Request) {
 
 	var b strings.Builder
 	name := "dworkspace"
+	inScope := func(wsID string) bool {
+		for _, w := range ws { if w == wsID { return true } }
+		return false
+	}
 	if scopeCol != "" {
 		// The calendar's NAME is what the subscriber sees in their app, so it
 		// says which collection or workspace this feed is — three feeds called
@@ -192,7 +196,7 @@ func (s *Server) handleICSFeed(w http.ResponseWriter, r *http.Request) {
 		if title != "" {
 			name = "dworkspace · " + title
 		}
-	} else if scopeWS != "" {
+	} else if scopeWS != "" && inScope(scopeWS) {
 		var title string
 		s.db.QueryRow(`SELECT name FROM workspaces WHERE id = ?`, scopeWS).Scan(&title)
 		if title != "" {

@@ -185,23 +185,54 @@ func (s *Server) saveCollection(pageID string, schema []map[string]any, views []
 
 // slugID turns a name into a stable, readable identifier. Readable ids help
 // the agent: "due-date" says more than "p7". On a collision it counts up. The
-// umlaut cases below spell German letters out, because an id carries none.
+// umlaut and accent cases below spell German and Latin letters out, because an
+// id carries none.
 func slugID(name string, taken map[string]bool) string {
 	var b strings.Builder
+	prevHyphen := true
 	for _, r := range strings.ToLower(name) {
 		switch {
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
 			b.WriteRune(r)
+			prevHyphen = false
 		case r == 'ä': // i18n-ok: German letter, spelled out below
 			b.WriteString("ae")
+			prevHyphen = false
 		case r == 'ö': // i18n-ok: German letter, spelled out below
 			b.WriteString("oe")
+			prevHyphen = false
 		case r == 'ü': // i18n-ok: German letter, spelled out below
 			b.WriteString("ue")
+			prevHyphen = false
 		case r == 'ß': // i18n-ok: German letter, spelled out below
 			b.WriteString("ss")
+			prevHyphen = false
+		case r == 'á' || r == 'à' || r == 'â' || r == 'ã': // i18n-ok: accented Latin letter, folded below
+			b.WriteRune('a')
+			prevHyphen = false
+		case r == 'é' || r == 'è' || r == 'ê' || r == 'ë': // i18n-ok: accented Latin letter, folded below
+			b.WriteRune('e')
+			prevHyphen = false
+		case r == 'í' || r == 'ì' || r == 'î' || r == 'ï': // i18n-ok: accented Latin letter, folded below
+			b.WriteRune('i')
+			prevHyphen = false
+		case r == 'ó' || r == 'ò' || r == 'ô' || r == 'õ': // i18n-ok: accented Latin letter, folded below
+			b.WriteRune('o')
+			prevHyphen = false
+		case r == 'ú' || r == 'ù' || r == 'û': // i18n-ok: accented Latin letter, folded below
+			b.WriteRune('u')
+			prevHyphen = false
+		case r == 'ñ': // i18n-ok: Spanish letter, folded below
+			b.WriteRune('n')
+			prevHyphen = false
+		case r == 'ç': // i18n-ok: accented Latin letter, folded below
+			b.WriteRune('c')
+			prevHyphen = false
 		case r == ' ' || r == '-' || r == '_':
-			b.WriteRune('-')
+			if !prevHyphen {
+				b.WriteRune('-')
+				prevHyphen = true
+			}
 		}
 	}
 	base := strings.Trim(b.String(), "-")
@@ -213,6 +244,73 @@ func slugID(name string, taken map[string]bool) string {
 		id = fmt.Sprintf("%s-%d", base, i)
 	}
 	return id
+}
+
+// mergeExistingOptions keeps the stored id and color of options that already
+// exist under the same name, so an agent re-sending ["En Revisión", "Listo"]
+// to add a third option never orphans rows or wipes custom colors.
+func mergeExistingOptions(existingRaw any, incomingRaw any) any {
+	existingList, ok1 := existingRaw.([]any)
+	incomingList, ok2 := incomingRaw.([]any)
+	if !ok1 || !ok2 {
+		return incomingRaw
+	}
+	byName := map[string]map[string]any{}
+	byID := map[string]map[string]any{}
+	taken := map[string]bool{}
+	for _, item := range existingList {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		id, _ := m["id"].(string)
+		if name != "" {
+			byName[name] = m
+		}
+		if id != "" {
+			byID[id] = m
+			taken[id] = true
+		}
+	}
+	out := make([]any, 0, len(incomingList))
+	for _, item := range incomingList {
+		m, ok := item.(map[string]any)
+		if !ok {
+			out = append(out, item)
+			continue
+		}
+		name, _ := m["name"].(string)
+		id, _ := m["id"].(string)
+		if prev, found := byID[id]; found {
+			if _, hasColor := m["color"]; !hasColor {
+				if c, ok := prev["color"]; ok {
+					m["color"] = c
+				}
+			}
+			out = append(out, m)
+			continue
+		}
+		if prev, found := byName[name]; found {
+			if prevID, ok := prev["id"].(string); ok && prevID != "" {
+				m["id"] = prevID
+			}
+			if _, hasColor := m["color"]; !hasColor {
+				if c, ok := prev["color"]; ok {
+					m["color"] = c
+				}
+			}
+			out = append(out, m)
+			continue
+		}
+		if id != "" && taken[id] {
+			id = slugID(name, taken)
+			m["id"] = id
+		}
+		taken[id] = true
+		out = append(out, m)
+	}
+	return out
 }
 
 // --- Schema ----------------------------------------------------------------
@@ -278,6 +376,9 @@ func (s *Server) mcpUpdateSchema(pageID string, props json.RawMessage, remove []
 			for k, v := range in {
 				if k == "id" {
 					continue
+				}
+				if k == "options" {
+					v = mergeExistingOptions(schema[idx]["options"], v)
 				}
 				schema[idx][k] = v
 			}
@@ -426,7 +527,26 @@ func checkViewFilter(f map[string]any, label string, has func(string) bool) (map
 			entry[k] = v
 		}
 	}
+	// `value` is written ALWAYS, even when the condition is expressed through
+	// `values` (a set) or through nothing at all (is_empty). The interface
+	// writes it that way, and a filter stored without it crashed the browser on
+	// the first read: matching a relative date — "today", "in 3 days" — goes
+	// through value.toLowerCase(), and undefined has none. One shape in, one
+	// shape out, and no reader has to defend against the other.
+	if _, ok := entry["value"]; !ok {
+		entry["value"] = ""
+	}
 	return entry, nil
+}
+
+// viewFilterRow reads a checked view condition in the shape a query uses. A
+// value that is not text is left out: it cannot be a day either.
+func viewFilterRow(entry map[string]any) rowFilter {
+	var f filterJSON
+	if b, err := json.Marshal(entry); err == nil {
+		_ = json.Unmarshal(b, &f)
+	}
+	return f.rowFilter()
 }
 
 // applyViewSpec validates a spec against the schema and writes it onto a view
@@ -440,6 +560,18 @@ func applyViewSpec(view map[string]any, spec viewSpec, schema []map[string]any) 
 			}
 		}
 		return false
+	}
+	typeOf := func(id string) string {
+		for _, p := range schema {
+			if pid, _ := p["id"].(string); pid == id {
+				t, _ := p["type"].(string)
+				if t == "" {
+					t = "text"
+				}
+				return t
+			}
+		}
+		return ""
 	}
 	set := func(key string, val *string) error {
 		if val == nil {
@@ -470,8 +602,25 @@ func applyViewSpec(view map[string]any, spec viewSpec, schema []map[string]any) 
 	// mistake in the data instead of in the call.
 	viewType, _ := view["type"].(string)
 	if viewType == "board" {
-		if g, _ := view["groupBy"].(string); g == "" {
+		g, _ := view["groupBy"].(string)
+		if g == "" {
 			return fmt.Errorf("a board needs group_by (the property to make columns from)")
+		}
+		// The property has to be one that HAS values: a column per value is the
+		// whole board. Grouping by a text column does not error on its own — it
+		// makes a single "no category" column with every row in it, which reads
+		// as data that is wrong rather than a view that cannot work. A
+		// multiselect belongs here: a row with three tags shows up under all
+		// three.
+		switch t := typeOf(g); t {
+		case "select", "multiselect", "relation":
+		case "":
+			// The view still names a property that was deleted since. Any
+			// change to such a board lands here, so the message says what to
+			// pass rather than only what is wrong.
+			return fmt.Errorf("board group_by: %q is no longer a property of this database. Pass group_by with a select, a multiselect or a relation property", g)
+		default:
+			return fmt.Errorf("board group_by: %q is a %s property. A board groups by a select, a multiselect or a relation", g, t)
 		}
 	}
 	if viewType == "calendar" || viewType == "timeline" {
@@ -480,11 +629,17 @@ func applyViewSpec(view map[string]any, spec viewSpec, schema []map[string]any) 
 		}
 	}
 	if spec.Filters != nil {
+		dates := dateProps(schema)
 		out := make([]any, 0, len(*spec.Filters))
 		for i, f := range *spec.Filters {
 			entry, err := checkViewFilter(f, fmt.Sprintf("filter %d", i+1), has)
 			if err != nil {
 				return err
+			}
+			if prop, _ := entry["property"].(string); dates[prop] {
+				if v, bad := viewFilterRow(entry).unreadableDay(); bad {
+					return notADay(prop, v)
+				}
 			}
 			out = append(out, entry)
 		}
@@ -675,7 +830,7 @@ func (s *Server) mcpCreateRows(userID, pageID string, rows json.RawMessage) (str
 }
 
 // mcpBatchSetProperties updates many rows in one call.
-func (s *Server) mcpBatchSetProperties(userID string, updates json.RawMessage) (string, error) {
+func (s *Server) mcpBatchSetProperties(caller *user, updates json.RawMessage) (string, error) {
 	var list []struct {
 		PageID     string          `json:"page_id"`
 		Properties json.RawMessage `json:"properties"`
@@ -689,16 +844,22 @@ func (s *Server) mcpBatchSetProperties(userID string, updates json.RawMessage) (
 	if len(list) > 200 {
 		return "", fmt.Errorf("at most 200 updates per call (got %d)", len(list))
 	}
-	// Check the permissions for ALL of them BEFORE the first change — otherwise
-	// the call breaks off halfway and leaves a half-updated database.
+	// Check the permissions for ALL of them BEFORE the first change, or the
+	// call breaks off halfway and leaves a half-updated database. Every row
+	// passes both gates a single set_properties passes in mcpCall: the
+	// person's right to write, and the credential's. Without the second, a
+	// token narrowed to one workspace wrote rows in the others, and an agent
+	// wrote into a workspace closed to agents, as long as it used this form.
 	for _, u := range list {
-		if !s.canWrite(userID, u.PageID) {
+		if !s.canWrite(caller.ID, u.PageID) || !s.credentialMayEnter(caller, s.pageWorkspace(u.PageID)) {
 			return "", fmt.Errorf("page %q not found (nothing was changed)", u.PageID)
 		}
 	}
 	done := 0
 	for _, u := range list {
-		if _, err := s.mcpSetProperties(u.PageID, u.Properties, nil); err != nil {
+		// With the caller, so each change lands in the activity log and can be
+		// taken back like a single one.
+		if _, err := s.mcpSetProperties(u.PageID, u.Properties, caller); err != nil {
 			return "", fmt.Errorf("updated %d row(s), then failed on %q: %w", done, u.PageID, err)
 		}
 		done++

@@ -15,7 +15,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-// Instance administration (Welle 21): SMTP config, signup policy (open /
+// Instance administration (W21): SMTP config, signup policy (open /
 // invite-only / domain-allowlist), deployment info — plus the invite flow and
 // domain auto-join that build on them. All settings live in app_settings as
 // individual key/value rows so adding one needs no migration.
@@ -164,12 +164,15 @@ type appSettings struct {
 	GoogleSecretSet bool   `json:"googleSecretSet"`
 	MSClientID      string `json:"msClientId"`
 	MSSecretSet     bool   `json:"msSecretSet"`
+	MSTenant        string `json:"msTenant"` // "" = common, see oauthEndpoints
 	MailProvider    string `json:"mailProvider"`
 	MailAddress     string `json:"mailAddress"`
 	MailFrom        string `json:"mailFrom"`
 	// W97: may non-admins create workspaces of their own (and become their
 	// admin)? Default yes — that is how it was; the switch gives control.
 	AllowUserWorkspaces bool `json:"allowUserWorkspaces"`
+	// Create personal workspace for new users upon onboarding? Default yes.
+	CreatePersonalWorkspaces bool `json:"createPersonalWorkspaces"`
 	// Agent keys from listed addresses only (agent_addresses.go). The
 	// Anthropic range travels with it so the dialog's button has one source.
 	AgentAddressesOn   bool   `json:"agentAddressesOn"`
@@ -231,38 +234,40 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		InstanceName        *string `json:"instanceName"`
-		SignupMode          *string `json:"signupMode"`
-		AllowedDomains      *string `json:"allowedDomains"`
-		SMTPHost            *string `json:"smtpHost"`
-		SMTPPort            *string `json:"smtpPort"`
-		SMTPUser            *string `json:"smtpUser"`
-		SMTPFrom            *string `json:"smtpFrom"`
-		SMTPPass            *string `json:"smtpPass"` // "" leaves unchanged; sentinel clears
-		PublicBaseURL       *string `json:"publicBaseUrl"`
-		TrustProxy          *bool   `json:"trustProxy"`
-		MaxUploadMB         *int    `json:"maxUploadMb"`
-		TrashDays           *int    `json:"trashDays"`
-		AuditDays           *int    `json:"auditDays"`
-		PdfCover            *bool   `json:"pdfCover"`
-		PdfIcon             *bool   `json:"pdfIcon"`
-		PdfFooter           *bool   `json:"pdfFooter"`
-		PdfWorkspace        *bool   `json:"pdfWorkspace"`
-		PdfPageNums         *bool   `json:"pdfPageNums"`
-		PdfComments         *bool   `json:"pdfComments"`
-		PdfLinks            *bool   `json:"pdfLinks"`
-		PdfLandscape        *bool   `json:"pdfLandscape"`
-		SessionDays         *int    `json:"sessionDays"`
-		HTTPSDomain         *string `json:"httpsDomain"`
-		HTTPSEnabled        *bool   `json:"httpsEnabled"`
-		MailFrom            *string `json:"mailFrom"`
-		GoogleClientID      *string `json:"googleClientId"`
-		GoogleSecret        *string `json:"googleClientSecret"`
-		MSClientID          *string `json:"msClientId"`
-		MSSecret            *string `json:"msClientSecret"`
-		AllowUserWorkspaces *bool   `json:"allowUserWorkspaces"`
-		AgentAddressesOn    *bool   `json:"agentAddressesOn"`
-		AgentAddresses      *string `json:"agentAddresses"`
+		InstanceName             *string `json:"instanceName"`
+		SignupMode               *string `json:"signupMode"`
+		AllowedDomains           *string `json:"allowedDomains"`
+		SMTPHost                 *string `json:"smtpHost"`
+		SMTPPort                 *string `json:"smtpPort"`
+		SMTPUser                 *string `json:"smtpUser"`
+		SMTPFrom                 *string `json:"smtpFrom"`
+		SMTPPass                 *string `json:"smtpPass"` // "" leaves unchanged; sentinel clears
+		PublicBaseURL            *string `json:"publicBaseUrl"`
+		TrustProxy               *bool   `json:"trustProxy"`
+		MaxUploadMB              *int    `json:"maxUploadMb"`
+		TrashDays                *int    `json:"trashDays"`
+		AuditDays                *int    `json:"auditDays"`
+		PdfCover                 *bool   `json:"pdfCover"`
+		PdfIcon                  *bool   `json:"pdfIcon"`
+		PdfFooter                *bool   `json:"pdfFooter"`
+		PdfWorkspace             *bool   `json:"pdfWorkspace"`
+		PdfPageNums              *bool   `json:"pdfPageNums"`
+		PdfComments              *bool   `json:"pdfComments"`
+		PdfLinks                 *bool   `json:"pdfLinks"`
+		PdfLandscape             *bool   `json:"pdfLandscape"`
+		SessionDays              *int    `json:"sessionDays"`
+		HTTPSDomain              *string `json:"httpsDomain"`
+		HTTPSEnabled             *bool   `json:"httpsEnabled"`
+		MailFrom                 *string `json:"mailFrom"`
+		GoogleClientID           *string `json:"googleClientId"`
+		GoogleSecret             *string `json:"googleClientSecret"`
+		MSClientID               *string `json:"msClientId"`
+		MSSecret                 *string `json:"msClientSecret"`
+		MSTenant                 *string `json:"msTenant"`
+		AllowUserWorkspaces      *bool   `json:"allowUserWorkspaces"`
+		CreatePersonalWorkspaces *bool   `json:"createPersonalWorkspaces"`
+		AgentAddressesOn         *bool   `json:"agentAddressesOn"`
+		AgentAddresses           *string `json:"agentAddresses"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		httpError(w, 400, "invalid JSON")
@@ -272,6 +277,18 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	// does not leave half the dialog saved.
 	if !s.validAgentAddresses(w, body.AgentAddressesOn, body.AgentAddresses) {
 		return
+	}
+	// The tenant is checked up front for the same reason, and for one more: it
+	// becomes part of the path of Microsoft's endpoints (normalizeMSTenant).
+	var msTenant string
+	if body.MSTenant != nil {
+		v, ok := normalizeMSTenant(*body.MSTenant)
+		if !ok {
+			httpErrorCode(w, 400, "oauth_tenant_invalid",
+				"The Microsoft tenant must be a directory (tenant) ID or a verified domain name, such as contoso.onmicrosoft.com.")
+			return
+		}
+		msTenant = v
 	}
 	if body.AgentAddresses != nil {
 		s.setSetting(settingAgentAddresses, strings.TrimSpace(*body.AgentAddresses))
@@ -318,10 +335,20 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		s.setSetting("allow_user_workspaces", v)
 	}
+	if body.CreatePersonalWorkspaces != nil {
+		v := "1"
+		if !*body.CreatePersonalWorkspaces {
+			v = "0"
+		}
+		s.setSetting("create_personal_workspaces", v)
+	}
 	set("https_domain", body.HTTPSDomain)
 	set("mail_from_override", body.MailFrom)
 	set("oauth_google_id", body.GoogleClientID)
 	set("oauth_ms_id", body.MSClientID)
+	if body.MSTenant != nil {
+		s.setSetting(settingMSTenant, msTenant)
+	}
 	setSecret := func(key string, v *string) {
 		if v != nil && *v != "" {
 			if *v == "\x00clear" {
@@ -446,7 +473,7 @@ func (s *Server) publicShareBase(r *http.Request) string {
 // an error if SMTP isn't configured or delivery fails; callers surface the
 // invite link regardless so email is a convenience, not a hard dependency.
 func (s *Server) sendMail(to, subject, body string) error {
-	// Verbundener Google-/Microsoft-Account hat Vorrang vor SMTP.
+	// A connected Google or Microsoft account takes precedence over SMTP.
 	if provider, _ := s.mailProviderConfigured(); provider == "google" {
 		return s.sendViaGoogle(to, subject, body)
 	} else if provider == "microsoft" {

@@ -28,14 +28,25 @@ import ThemeSwitch, { type ThemePref } from './ThemeSwitch';
 import { applyPrefs, plural, t } from './i18n';
 import { useShortcut } from './keys';
 import { focusKey, useNavEntry } from './nav';
+import {
+  forgetPageScroll,
+  forgetViewId,
+  forgetViewScrolls,
+  readPageScroll,
+  readViewId,
+  setUiAccount,
+  writePageScroll,
+  writeViewId,
+} from './pageUiState';
 import ShortcutSheet from './components/ShortcutSheet';
 import { guardDrops } from './dropFiles';
+import { UserContext } from './userContext';
 
 /** Injected by the build; false everywhere except the website's framed demo. */
 declare const __DWORKSPACE_DEMO__: boolean;
 
-/** Schriftwahl: 'system' laesst alles wie bisher, 'brand' schaltet die
- *  mitgelieferten Inter- und JetBrains-Mono-Schriften ein. */
+/** Font choice: 'system' leaves everything as it was, 'brand' switches on
+ *  the bundled Inter and JetBrains Mono fonts. */
 export type FontPref = 'system' | 'brand';
 
 // Feedback from the mail OAuth consent redirect (/?mailOauth=ok|<code>).
@@ -557,6 +568,10 @@ export default function App() {
       .me()
       .then((m) => {
         setMe(m);
+        // Interface memory (open views, scroll positions) belongs to the
+        // account, not the browser: a second person signing in here must
+        // not inherit the first person's.
+        setUiAccount(m.authenticated && m.user ? m.user.id : null);
         // The account decides the language and time settings; initLocale only
         // had the localStorage cache to go on, which is a copy and may be
         // stale — somebody who changed the language on their phone gets it
@@ -571,13 +586,15 @@ export default function App() {
   }, [loadAll]);
 
   useEffect(() => {
-    const onUnauthorized = () =>
+    const onUnauthorized = () => {
+      setUiAccount(null);
       setMe((prev) => ({
         setupRequired: prev?.setupRequired ?? false,
         authenticated: false,
         user: null,
         version: prev?.version ?? BUILD_VERSION,
       }));
+    };
     // Back/forward: restore the exact tab set from the history entry's state
     // (set by pushTabHistory). Falls back to the URL id for entries with no
     // snapshot (e.g. the very first load), reopening a tab only then.
@@ -859,6 +876,9 @@ export default function App() {
           // through a route that filters by account and checks canRead.
           window.dispatchEvent(new CustomEvent('dworkspace:pages'));
         }
+        // A workspace's settings moved (a rules proposal, say): the list holds
+        // them, and an open settings dialog reads from it.
+        if (msg.type === 'workspaces') void loadWorkspaces();
         // A database's rows moved. Passed on as a DOM event rather than through
         // props: only the open CollectionView cares, and only when it is the
         // database named here. Reloading every open view on every event is what
@@ -991,6 +1011,10 @@ export default function App() {
       n.delete(id);
       return n;
     });
+    // The remembered scroll positions die with the tab. The chosen VIEW stays:
+    // that is a choice about the collection, not about the tab.
+    forgetPageScroll(id);
+    forgetViewScrolls(id);
     if (activeRef.current === id) {
       const neighbour = next[i] ?? next[i - 1] ?? null;
       pushTabHistory(next, neighbour, true);
@@ -1221,14 +1245,15 @@ export default function App() {
   const duplicatePage = useCallback(
     async (id: string) => {
       try {
-        const r = await api.duplicatePage(id);
+        const title = pages?.find((p) => p.id === id)?.title ?? '';
+        const r = await api.duplicatePage(id, false, false, title ? t('Copy of {title}', { title }) : '');
         await loadPages();
         navigate(r.id);
       } catch {
         toast(t('Could not be duplicated'));
       }
     },
-    [loadPages, navigate],
+    [pages, loadPages, navigate],
   );
 
   const restorePage = useCallback(
@@ -1411,7 +1436,8 @@ export default function App() {
   const toaster = <Toaster />;
 
   return (
-    <div className={'app' + (sidebarCollapsed ? ' sidebar-collapsed' : '') + (hoverLock ? ' hover-lock' : '')}>
+    <UserContext.Provider value={me?.user ?? null}>
+      <div className={'app' + (sidebarCollapsed ? ' sidebar-collapsed' : '') + (hoverLock ? ' hover-lock' : '')}>
       {/* Collapsed-sidebar hover zone (desktop): hovering the left edge slides
           the sidebar in as an overlay without permanently un-collapsing it. */}
       {sidebarCollapsed && <div className="sidebar-hotzone" />}
@@ -1688,5 +1714,6 @@ export default function App() {
       <ImageLightbox />
       <PullToRefresh />
     </div>
+    </UserContext.Provider>
   );
 }

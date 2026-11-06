@@ -2,7 +2,8 @@ import type { PropDef, PropOption } from '../types';
 import PropertyValue from './PropertyValue';
 import { tagColorClass } from '../tags';
 import { PageIcon } from '../pageIcon';
-import { openPage, openPageAux } from '../pageOpen';
+import { openCollectionRow, openPageAux } from '../pageOpen';
+import { t } from '../i18n';
 
 interface Row {
   id: string;
@@ -44,7 +45,7 @@ export default function GalleryView({
         <div
           key={r.id}
           className="gallery-card"
-          onClick={(e) => openPage(e, r.id, { onNavigate, onOpenInNewTab })}
+          onClick={(e) => openCollectionRow(e, r.id, { onNavigate, onOpenInNewTab })}
           onAuxClick={(e) => openPageAux(e, r.id, { onNavigate, onOpenInNewTab })}
         >
           <div className="gallery-cover" style={coverStyle(r.cover)}>
@@ -53,13 +54,13 @@ export default function GalleryView({
           <div className="gallery-body">
             <div className="gallery-title">
               {r.icon && r.cover ? <span className="inline-icon"><PageIcon icon={r.icon} size={14} /> </span> : null}
-              {r.title || 'Untitled'}
+              {r.title || t('Untitled')}
             </div>
             {!!r.tags?.length && (
               <div className="db-row-tags card-tags">
-                {r.tags.map((t) => (
-                  <span key={t} className={'row-tag ' + tagColorClass(t, tagColors)}>
-                    #{t}
+                {r.tags.map((tag) => (
+                  <span key={tag} className={'row-tag ' + tagColorClass(tag, tagColors)}>
+                    #{tag}
                   </span>
                 ))}
               </div>

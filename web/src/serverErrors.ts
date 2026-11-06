@@ -40,6 +40,9 @@ export function serverMessage(code: string, fallback: string, data?: ErrorData):
     case 'no_writable_workspace':
       return t('There is no workspace this account may create pages in.');
 
+    case 'comment_anchor_stale':
+      return t('The page changed. Select the text again.');
+
     // ---- agent keys from listed addresses only ----
     case 'agent_addresses_invalid':
       return t('Line {line} of the address list is neither an address nor a network: {entry}', {
@@ -60,6 +63,8 @@ export function serverMessage(code: string, fallback: string, data?: ErrorData):
     // ---- the owner role ----
     case 'owner_only_backup':
       return t('Only the owner can download an instance backup. It contains every workspace.');
+    case 'backup_incomplete':
+      return t('Some uploaded files could not be read, so the backup would be incomplete. The server log names them.');
     case 'owner_cannot_be_disabled':
       return t('The owner cannot be deactivated. Hand the owner role on first.');
     case 'owner_cannot_be_deleted':
@@ -170,6 +175,14 @@ export function serverMessage(code: string, fallback: string, data?: ErrorData):
       return t('This address cannot create an account here.');
     case 'oauth_session_failed':
       return t('The session could not be created.');
+    case 'oauth_wrong_tenant':
+      return t('This Microsoft account belongs to a different organisation than the one this instance is set up for.');
+    // Not a sign-in error but the settings dialog's, kept beside the others
+    // about the same tenant.
+    case 'oauth_tenant_invalid':
+      return t(
+        'The Microsoft tenant must be a directory (tenant) ID or a verified domain name, such as contoso.onmicrosoft.com.',
+      );
 
     // ---- connecting a mailbox for sending ----
     case 'mail_oauth_cancelled':

@@ -70,19 +70,21 @@ Options may be plain strings as above, or objects with a colour
 
 Two things about that call are easy to get wrong:
 
-- **The two views are always the same two, whatever schema you pass**, and the
-  board still groups by the property id `status`. Give your schema a select
-  property that slugs to `status`, or repoint the board with `set_view`
-  afterwards; otherwise the new database opens on a board saying
-  *This board needs a Select property to group by.* with no rows on it.
+- **The board follows the schema you pass.** A new database gets a Board and a
+  Table. The board groups by `status` when your schema has a select, a
+  multi-select or a relation with that id, otherwise by the first property of
+  those three kinds; with none of them, the database gets only the table.
+  Repoint the board with `set_view` and `group_by` if the first one is not the
+  one you meant.
 - **Without a `parent_id`, pass `workspace_id`.** With neither, the database is
   created in your first workspace and nothing on screen says which one that was.
   Call `list` with `kind: "workspaces"` first.
 
 ## Rows are pages
 
-**New** in the toolbar creates a row called *Untitled* and opens it immediately.
-On a board, the **＋ New** at the foot of a column does the same and presets the
+**New** in the toolbar creates a row without a title, shown as *Untitled*. You
+stay in the collection, and the row opens with a click like any other. On a
+board, the **＋ New** at the foot of a column does the same and presets the
 grouping property to that column's value, so a card added under *In progress*
 arrives in progress.
 
@@ -142,7 +144,7 @@ right, the settings for the view you are on.
 | **Columns** | Show and hide properties. Two lists, **Shown** and **Hidden**, with **Hide all** and **Show all**. The button reads **Columns**, and `Columns (4/7)` once something is hidden. |
 | **Properties** | Opens the schema dialog (see below). |
 | `⋯` (View options) | **Rename view**, **Move left**, **Move right**, **Remove view**. The arrows grey out at the ends; with only one view left the menu offers nothing but **Rename view**. |
-| **New** | Creates a row and opens it. |
+| **New** | Creates a row. The view stays as it is; a click opens the row. |
 
 On a **form** view the bar keeps only **Columns**, **Properties** and the `⋯`.
 There is nothing to filter, sort or add by hand there, and hiding a property
@@ -173,6 +175,16 @@ The value box adapts too. A select or multi-select offers its options, a
 checkbox offers **Checked** / **Unchecked**, and a relation offers the titles of
 the rows it points at; you never have to type an id. Anything else is a free
 text box.
+
+A date value can also be a relative day instead of a picked date: `today`,
+`yesterday`, `tomorrow`, or `today` with an offset such as `today-1M` (a month
+ago) or `today+7d` (a week from now). Offsets count days (`d`), weeks (`w`),
+months (`m`) or years (`y`), and months move on the calendar: March 31 minus
+one month is February 28. The word is what is stored, and it is resolved anew
+on every load, so a view reading "after `today-1M`" still means a month back
+next month, where a picked date would already lie. The filter offers presets
+for the common cases and a field for a hand-typed word, with a hint showing
+the day it currently names.
 
 Filtering and sorting happen in the database first: a collection with fifty
 thousand rows is narrowed before it is sent, and the browser then applies the

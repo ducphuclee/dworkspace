@@ -73,8 +73,8 @@ narrow the search with a word that only one of them contains.
 | Page title | yes |
 | Body text of every block | yes |
 | The visible label of a link to another page | yes |
-| Property values of database rows, where the value is text or a list of text | yes, but see the limit below |
-| Text extracted from an attached PDF | yes, but see the limit below |
+| Property values of database rows, where the value is text or a list of text | yes, after the passages (see below) |
+| Text extracted from an attached PDF | yes, after the passages (see below) |
 | Templates | yes (a template is a page) |
 | Database rows | yes (a row is a page) |
 | Page description and tags | no |
@@ -142,10 +142,11 @@ page you have only named is still findable.
 Every word you type is treated as the **start** of a word. Typing `cont` finds
 *contract* and *container*. You never have to type a word out.
 
-Several words are joined with **and**: every one of them has to appear
-somewhere in the same passage. The title of the page is folded into every one
-of its passages, so a two-word search still works when one word is in the title
-and the other in a paragraph.
+Several words are joined with **and**: every one of them has to appear on the
+page. Pages that have them together in one passage come first. The title of the
+page is folded into every one of its passages, so a word in the title and a word
+in a paragraph count as together. Pages that have them in different passages
+follow from the whole-page index.
 
 Before matching, both the stored text and your query are put through the same
 two steps.
@@ -169,6 +170,12 @@ guessed stem costs nothing but a little noise at the bottom of the list.
 **ss and ß are searched both ways**, because the keyboard in front of you often
 will not produce a ß. `strasse` finds *Straße* and `Straße` finds *Strasse*.
 
+**Chinese, Japanese and Korean are matched anywhere in the text.** These
+scripts do not mark where a word ends, so the start of a word would mean the
+start of a sentence. Every character is indexed on its own instead, and what you
+type has to appear in that order, side by side: `数据库` finds *我们讨论了数据库迁移方案*,
+and `库数据` does not.
+
 None of this needs configuring, and none of it costs anything in English,
 where the same rules quietly trim a plural *s*.
 
@@ -179,6 +186,7 @@ where the same rules quietly trim a plural *s*.
 | `muller` | Müller |
 | `strasse` | Straße |
 | `cont` | contract, container, continuation |
+| `数据库` | 我们讨论了数据库迁移方案 |
 
 Results are ranked so that a hit in the **page title** outweighs a hit in a
 **heading**, which outweighs a hit in ordinary text.
@@ -341,9 +349,8 @@ already looking at, or skip searching altogether.
 ## For agents
 
 The `search` tool over MCP is the same search with the same two permission
-stages, including the same fallback behaviour: passages first, the whole-page
-index only when passages return nothing. It takes a single search string and
-returns up to 20 hits:
+stages and in the same order: passages first, then the whole-page index for what
+is left of the list. It takes a single search string and returns up to 20 hits:
 
 ```
 • Contract renewal › Termination › Deadlines (id: 8f2c…)
@@ -386,7 +393,7 @@ excerpt and heading path. See [API](api.md).
 | Limit | Value |
 | --- | --- |
 | Results returned | 20 |
-| Excerpt around a hit | ~18 words (passage), ~14 words (whole-page fallback) |
+| Excerpt around a hit | ~18 words (passage), ~14 words (whole-page index) |
 | Recently opened remembered | 8 pages, per browser |
 | Target passage size | ~700 bytes, hard split at 1800 |
 | Text kept per PDF | 500,000 bytes |

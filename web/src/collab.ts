@@ -235,3 +235,5 @@ export class DworkspaceProvider {
     this.doc.destroy();
   }
 }
+
+export type SaltProvider = DworkspaceProvider;

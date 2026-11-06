@@ -34,12 +34,11 @@ A collection that has just been created carries two views: **Board**, grouped by
 the Status property, and **Table**, in that order, so the board is what opens
 first.
 
-A database created by an agent gets those same two views, whatever schema the
-agent supplied, including a Board grouped by a property with the id `status`.
-If the schema has no such property the database opens on *This board needs a
-Select property to group by. Open ⚙ Properties to add one.* Point the board at a
-real property with the **Group** button, or with `set_view` and `group_by`, or
-remove the board and keep the table.
+A database created by an agent gets the same two views, with the board pointed
+at the schema the agent supplied: grouped by `status` if that is a select, a
+multi-select or a relation, otherwise by the first property of those kinds. A
+schema with none of them gets only the table. Point the board at another
+property with the **Group** button, or with `set_view` and `group_by`.
 
 ### `table`
 
@@ -125,8 +124,8 @@ menu:
 | **Move to trash** | Asks *Move “…” to the trash?* with the row's title first, then moves the row to the trash. Reversible from [Trash](trash-and-recovery.md). |
 
 At the bottom of every column is **＋ New**, which creates a row with that
-column's value already set and opens it. Under the catch-all column it creates a
-plain row with nothing set.
+column's value already set. The card appears in the column; a click opens it.
+Under the catch-all column it creates a plain row with nothing set.
 
 **What a card shows** is decided by role, not by schema order, so cards look
 alike no matter how the schema grew: coloured chips first (select, multi-select,
@@ -305,7 +304,17 @@ configures the current view sits on the right, in this order:
 | **Columns** | Which properties this view shows. Shows `Columns (4/7)` when anything is hidden. |
 | **Properties** | The schema editor: add a property, change a type, edit select options. It edits the collection, not the view, so it changes every view at once. This is the **⚙ Properties** the empty-state messages point at. |
 | **⋯** (*View options*) | Rename, move and remove this view. |
-| **＋ New** | Creates an *Untitled* row and opens it. Every view except a form has it. |
+| **＋ New** | Creates an *Untitled* row and keeps you in the view; a click opens it. Every view except a form has it. |
+
+A row made in a filtered view starts with the values its filters fix: in a view
+filtered to *Status is Done*, **New** makes a row whose status is Done. A filter
+that allows several values (*is any of*) leaves the property empty rather than
+picking one, a board column's value always wins (the *No …* column's empty one
+included), a relative day like *today* is stored as that day's date, and
+**Current user** is stored as whoever made the row. If the
+new row still does not match the filters, a message says so: *"The new row does
+not match this view's filters, so it is not shown here."* An embedded collection
+does the same with its own filters.
 
 **Filter**, **Sort**, **Group** and **Columns** light up in the accent colour as
 soon as anything is set, so you can see that a view is filtered without opening
@@ -330,7 +339,8 @@ and the labels change to suit it:
 | --- | --- |
 | number, rollup, formula | is · is not · **greater than** · **less than** · **between** · is empty · is not empty |
 | date | is · is not · **after** · **before** · **between** · is empty · is not empty |
-| text, person | is · is not · **contains** · is empty · is not empty |
+| person | **is any of** · **is none of** · **contains** · is empty · is not empty |
+| text | is · is not · **contains** · is empty · is not empty |
 | select, multi-select, relation | **is any of** · **is none of** · is empty · is not empty |
 | everything else | is · is not · is empty · is not empty |
 
@@ -338,7 +348,7 @@ What they mean:
 
 | Operator | Matches |
 | --- | --- |
-| `is` | equal to the value, or, on a list property, containing it |
+| `is` | equal to the value, or, on a list property, containing it. A number compares as a number, so 5 and 5.0 are equal, and on a checkbox **Unchecked** includes a box nobody ever touched. |
 | `is_not` | not equal, **and an empty value counts as "is not X"** |
 | `is_empty` | nothing there: no value, an empty text, an empty list |
 | `is_not_empty` | anything there |
@@ -347,9 +357,9 @@ What they mean:
 | `lt` | less than, same rule |
 | `between` | inside a range, **inclusive at both ends**: a range named by two dates contains the days it is named after. Takes two values, and does nothing until both are set. |
 
-Where the values come from a fixed list (a select, a multi-select, a relation),
-`is` and `is_not` take **several** values at once and read *is any of* and *is
-none of*. That is one condition with two boxes ticked, not two conditions that
+Where the values come from a fixed list (a select, a multi-select, a relation, a
+person), `is` and `is_not` take **several** values at once and read *is any of* and
+*is none of*. That is one condition with two boxes ticked, not two conditions that
 happen to be about the same column: "class is none of A, H" is a single thing to
 read and a single thing to change.
 
@@ -365,9 +375,16 @@ Three behaviours that surprise people:
 - **`is` and `contains` look inside lists.** Filtering a multi-select or a
   relation for one value needs no special operator.
 - **You never type an id.** The value box adapts to the property: a select offers
-  its options, a checkbox offers **Checked** and **Unchecked**, and a relation or
+  its options, a checkbox offers **Checked** and **Unchecked**, a person offers
+  workspace members with **Current user** (`@me`) at the top, and a relation or
   backrelation offers the titles of the rows it points at. Free text is only for
   the types that have nothing to offer.
+- **A person filter accepts `@me`.** Filtering an Assignee column by **Current user**
+  resolves to whoever is looking at the view, per query on the server and live in
+  the browser. A shared "My tasks" view therefore shows each colleague their own
+  tasks without needing a separate view per person. It belongs to *is any of* and
+  *is none of*; under *contains* it is plain text. An agent filtering with `@me`
+  gets the account its key or sign-in belongs to.
 
 The row **title** is not a property and cannot be filtered. To find rows by
 title use [Search](search.md).

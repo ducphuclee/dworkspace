@@ -1361,7 +1361,7 @@ function PageHeader({
                       setOverflowOpen(false);
                     }}
                   >
-                    <Upload size={15} /> Import (.md / .zip)
+                    <Upload size={15} /> {t('Import (.md / .zip)')}
                   </button>
                 )}
                 <div className="menu-sep" />
@@ -1373,7 +1373,7 @@ function PageHeader({
                     setOverflowOpen(false);
                   }}
                 >
-                  <FileText size={15} /> Markdown (.md)
+                  <FileText size={15} /> {t('Markdown (.md)')}
                 </button>
                 <button
                   className="menu-item"
@@ -2199,7 +2199,7 @@ function BlockContent({
     if (query.trim()) {
       items.push({
         title: `Create "${query.trim()}"`,
-        subtext: 'New page',
+        subtext: t('New page'),
         onItemClick: async () => {
           try {
             const created = await api.createPage(null, query.trim());

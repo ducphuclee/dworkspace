@@ -10,6 +10,7 @@ import { initials, nameColor } from './CommentsPanel';
 import { Check, ExternalLink, Link2 as LinkIcon, Plus, Trash2 } from 'lucide-react';
 import { PageIcon } from '../pageIcon';
 import { t } from '../i18n';
+import { imeComposing } from '../keys';
 
 interface Props {
   def: PropDef;
@@ -217,7 +218,7 @@ function SelectCell({
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !imeComposing(e)) {
                       e.preventDefault();
                       if (query && !exact) create();
                       else if (filtered[0]) pick(filtered[0].id);
@@ -246,7 +247,7 @@ function SelectCell({
                   ))}
                   {query && !exact && onOptionsChange && (
                     <button className="select-create" onClick={create}>
-                      <Plus size={15} /> Anlegen: „{query}"
+                      <Plus size={15} /> {t('Create “{name}”', { name: query })}
                     </button>
                   )}
                   {filtered.length === 0 && !query && (
@@ -411,7 +412,7 @@ function ChecklistValue({ value, onChange, readOnly, compact }: Props) {
             placeholder={t('Sub-task')}
             onChange={(e) => setText(it.id, e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !imeComposing(e)) {
                 e.preventDefault();
                 add();
               }
@@ -471,7 +472,7 @@ export function loadMembers(): Promise<Member[]> {
 /** The chip: a face plus the name. Matches by id first, then by name, so a
     value an agent wrote as plain text still finds its person; an unknown value
     stays readable text rather than disappearing. */
-function PersonChip({ raw, members }: { raw: string; members: Member[] }) {
+export function PersonChip({ raw, members }: { raw: string; members: Member[] }) {
   const lower = raw.toLowerCase();
   const hit = members.find((m) => m.userId === raw) ?? members.find((m) => m.name.toLowerCase() === lower);
   const name = hit?.name ?? raw;
@@ -817,7 +818,7 @@ function RelationValue({ def, value, onChange, readOnly, compact, maxChips, onNa
     onChange!(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
   };
   const filtered = options.filter((o) =>
-    (o.title || 'Untitled').toLowerCase().includes(query.toLowerCase()),
+    (o.title || t('Untitled')).toLowerCase().includes(query.toLowerCase()),
   );
 
   return (
@@ -856,7 +857,7 @@ function RelationValue({ def, value, onChange, readOnly, compact, maxChips, onNa
                     <PageIcon icon={o.icon} size={16} />
                   </span>
                 )}
-                {o.title || 'Untitled'}
+                {o.title || t('Untitled')}
               </button>
             ))}
           </div>
@@ -901,7 +902,7 @@ function UrlValue({ def, value, onChange, readOnly, compact }: Props) {
   }
   if (editing) return <input className="prop-input" aria-label={def.name} autoFocus value={draft} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(e.target.value)} onBlur={finish} onKeyDown={(e) => {
     e.stopPropagation();
-    if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); restoreFocus(); }
+    if (e.key === 'Enter' && !imeComposing(e)) { e.preventDefault(); e.currentTarget.blur(); restoreFocus(); }
     if (e.key === 'Escape') { e.preventDefault(); cancelled.current = true; setEditing(false); restoreFocus(); }
   }} />;
   return <div className="prop-url-value">
@@ -1082,7 +1083,7 @@ export default function PropertyValue({
     case 'person':
       return <PersonValue def={def} value={value} onChange={onChange} readOnly={readOnly} compact={compact} />;
     case 'text':
-    default:
+    default: {
       if (compact) return value ? <span className="prop-text-chip">{String(value)}</span> : null;
       if (ro || !editing) {
         return (
@@ -1094,19 +1095,43 @@ export default function PropertyValue({
           </span>
         );
       }
+      // A textarea, because a value can hold line breaks (an agent writes
+      // them, set_properties keeps them) and an <input> strips them from its
+      // value: clicking in and out used to save three lines as one (#108).
+      // Enter still saves, as it always has; Shift+Enter adds a line.
+      const text = value == null ? '' : String(value);
       return (
-        <input
-          className="prop-input"
+        <textarea
+          className="prop-input prop-textarea"
           autoFocus
-          defaultValue={(value as string) || ''}
+          rows={1}
+          defaultValue={text}
+          ref={(el) => el && fitHeight(el)}
+          onInput={(e) => fitHeight(e.currentTarget)}
           onBlur={(e) => {
             setEditing(false);
-            onChange!(e.target.value);
+            // Leaving without a change writes nothing, so the row does not
+            // count as edited.
+            if (e.target.value !== text) onChange!(e.target.value);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+            if (e.key === 'Enter' && !e.shiftKey && !imeComposing(e)) {
+              e.preventDefault();
+              e.currentTarget.blur();
+            } else if (e.key === 'Escape') {
+              e.currentTarget.value = text;
+              e.currentTarget.blur();
+            }
           }}
         />
       );
+    }
   }
+}
+
+// A textarea as tall as what it holds, so editing a value does not hide its
+// second line behind a scrollbar.
+function fitHeight(el: HTMLTextAreaElement) {
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
 }

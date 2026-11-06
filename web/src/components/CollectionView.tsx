@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
+import { collectionDefaults } from '../collectionDefaults';
+import { filterIsArmed, filterValues, matchesFilter } from '../collectionFilters';
 import { onRefresh } from '../pwa';
 import Portal from './Portal';
 import { useBoardDrag } from '../boardDrag';
 import { tagColorClass } from '../tags';
-import { compare, firstWeekday, formatMonth, toDayString, weekdayNames } from '../format';
+import { compare, firstWeekday, formatDay, formatMonth, isReadableDay, resolveSmartDate, toDayString, today, weekdayNames } from '../format';
 import { plural, t } from '../i18n';
+import { imeComposing } from '../keys';
 import { confirm, promptText } from '../dialog';
 import type {
   CollectionConfig,
@@ -17,10 +20,14 @@ import type {
   PropOption,
   PropType,
   Sort,
+  User as AuthUser,
   ViewDef,
 } from '../types';
-import PropertyValue, { PersonStack, idList, loadRelationOptions, type RelOption } from './PropertyValue';
-import { openPage, openPageAux } from '../pageOpen';
+import PropertyValue, { PersonChip, PersonStack, idList, loadMembers, loadRelationOptions, type Member, type RelOption } from './PropertyValue';
+import { useCurrentUser } from '../userContext';
+import { initials, nameColor } from './CommentsPanel';
+import { openCollectionRow, openPageAux } from '../pageOpen';
+import { readViewId, readViewScroll, writeViewId, writeViewScroll } from '../pageUiState';
 import { AgentDot } from './AgentBadge';
 import { planCard, isBlank, zoneOf, contactKind, needsLabel } from '../cardLayout';
 import SchemaEditor from './SchemaEditor';
@@ -123,6 +130,8 @@ interface Props {
   embed?: EmbedState;
 }
 
+export { filterIsArmed, filterValues } from '../collectionFilters';
+
 interface Row {
   id: string;
   title: string;
@@ -140,88 +149,23 @@ const UNSET = '__unset__';
 // card into the "dworkspace" column therefore means "this task belongs to dworkspace".
 function groupValueFor(schema: PropDef[], propId: string, optId: string): unknown {
   const prop = schema.find((p) => p.id === propId);
-  return prop?.type === 'multiselect' || prop?.type === 'relation' ? [optId] : optId;
-}
-
-function isEmptyVal(v: unknown): boolean {
-  if (Array.isArray(v)) return v.length === 0;
-  return v === undefined || v === '' || v === null || v === false;
-}
-
-/** What a condition compares against: the set if there is one, else the single
- *  value. Never both — the same rule the server applies (rowFilter.vals). */
-export function filterValues(f: Filter): string[] {
-  if (f.values?.length) return f.values;
-  return f.value === '' ? [] : [f.value];
-}
-
-/** Is this condition finished enough to mean anything? An unfinished one must
- *  not filter: comparing against the empty string emptied the table the moment
- *  somebody added "Date is …", before they had typed a thing, which is what
- *  made the date filter look broken. `is_empty` is the deliberate version. */
-export function filterIsArmed(f: Filter): boolean {
-  const op = f.op ?? (f.value === '' ? 'is_not_empty' : 'is');
-  if (op === 'is_empty' || op === 'is_not_empty') return true;
-  if (op === 'between') return f.value !== '' && (f.value2 ?? '') !== '';
-  return filterValues(f).length > 0;
-}
-
-function matchesFilter(row: Row, f: Filter): boolean {
-  const v = row.props[f.property];
-  const op = f.op ?? (f.value === '' ? 'is_not_empty' : 'is');
-  if (!filterIsArmed(f)) return true;
-  const vals = filterValues(f);
-  // One value or several, the question is the same: does the cell hold any of
-  // them. A cell may itself be a list (multiselect, relation).
-  const holdsAny = () =>
-    Array.isArray(v)
-      ? vals.some((x) => v.includes(x))
-      : vals.some((x) =>
-          x === 'true' || x === 'false' ? String(v === true) === x : String(v ?? '') === x,
-        );
-  switch (op) {
-    case 'is_empty':
-      return isEmptyVal(v);
-    case 'is_not_empty':
-      return !isEmptyVal(v);
-    case 'contains': {
-      const needle = f.value.toLowerCase();
-      if (Array.isArray(v)) return v.some((x) => String(x).toLowerCase().includes(needle));
-      return String(v ?? '').toLowerCase().includes(needle);
-    }
-    case 'gt':
-    case 'lt': {
-      const nv = Number(v);
-      const nf = Number(f.value);
-      const cmp = !Number.isNaN(nv) && !Number.isNaN(nf) ? nv - nf : compare(String(v ?? ''), f.value);
-      return op === 'gt' ? cmp > 0 : cmp < 0;
-    }
-    case 'between': {
-      // Inclusive at both ends — a range named by two dates contains them.
-      // ISO dates compare correctly as text, so only numbers need Number().
-      const hi = f.value2 ?? '';
-      const nv = Number(v);
-      if (!Number.isNaN(nv) && !Number.isNaN(Number(f.value)) && !Number.isNaN(Number(hi))) {
-        return nv >= Number(f.value) && nv <= Number(hi);
-      }
-      const sv = String(v ?? '');
-      return sv !== '' && sv >= f.value && sv <= hi;
-    }
-    case 'is_not':
-      return !holdsAny();
-    case 'is':
-    default:
-      // Checkbox filters compare against a boolean; a never-toggled box has no
-      // stored value, which must count as "false" (unchecked), not "no match".
-      return holdsAny();
-  }
+  const multiple = prop?.type === 'multiselect' || prop?.type === 'relation' ||
+    (prop?.type === 'person' && prop.personMultiple);
+  if (optId === UNSET) return multiple ? [] : '';
+  return multiple ? [optId] : optId;
 }
 
 // Apply a view's filters and sort to the row set.
-function applyView(rows: Row[], view: ViewDef): Row[] {
+function applyView(rows: Row[], view: ViewDef, schema: PropDef[], currentUser: AuthUser | null = null): Row[] {
+  const dateProps = new Set(schema.filter((p) => p.type === 'date').map((p) => p.id));
+  const numberProps = new Set(schema.filter((p) => p.type === 'number').map((p) => p.id));
+  const personProps = new Set(schema.filter((p) => p.type === 'person').map((p) => p.id));
   let out = rows;
   for (const f of view.filters ?? []) {
-    out = out.filter((r) => matchesFilter(r, f));
+    const isDate = dateProps.has(f.property);
+    const isNumber = numberProps.has(f.property);
+    const isPerson = personProps.has(f.property);
+    out = out.filter((r) => matchesFilter(r, f, isDate, isNumber, isPerson, currentUser));
   }
   const sort = view.sort;
   if (sort) {
@@ -238,11 +182,20 @@ function applyView(rows: Row[], view: ViewDef): Row[] {
 }
 
 export default function CollectionView({ collectionId, pages, tagColors, onNavigate, onOpenInNewTab, onPagesChanged, embed }: Props) {
+  // Who "@me" is in a person filter, and who a new row made under one goes to.
+  const currentUser = useCurrentUser();
   const [config, setConfig] = useState<CollectionConfig | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
-  const [viewId, setViewId] = useState<string>(embed?.viewId ?? '');
+  // A full page remembers its view across tab switches and reloads (see
+  // pageUiState). An embed never touches that store: its view lives in the
+  // block itself, and borrowing the page's would couple every embed of the
+  // collection to the last visited page.
+  const [viewId, setViewId] = useState<string>(() => embed?.viewId ?? (embed ? '' : (readViewId(collectionId) ?? '')));
   const pickView = (id: string) => {
     setViewId(id);
+    // An embed keeps its view to itself; a full page remembers it across tab
+    // switches and reloads (see pageUiState).
+    if (!embed) writeViewId(collectionId, id);
     embed?.onViewId(id);
   };
   const [schemaOpen, setSchemaOpen] = useState(false);
@@ -267,11 +220,25 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
     // every change and would set off an endless loop here.
   }, [workspaceId]);
 
+  // Mirror for the callback below: `embed` is an inline object at some call
+  // sites, so depending on it would refetch the config on every render.
+  const embedRef = useRef(embed);
+  embedRef.current = embed;
+
   const loadConfig = useCallback(() => {
-    void api.getCollection(collectionId).then((c) => {
-      setConfig(c);
-      setViewId((v) => v || c.views[0]?.id || '');
-    });
+    void api
+      .getCollection(collectionId)
+      .then((c) => {
+        setConfig(c);
+        setViewId((v) => {
+          // The open view survives tab switches and reloads; it only falls
+          // back when it is gone (a removed view) or was never chosen.
+          if (v && c.views.some((x) => x.id === v)) return v;
+          const stored = embedRef.current ? null : readViewId(collectionId);
+          if (stored && c.views.some((x) => x.id === stored)) return stored;
+          return c.views[0]?.id || '';
+        });
+      });
   }, [collectionId]);
 
   const [total, setTotal] = useState(0);
@@ -308,11 +275,16 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
   // params so a 50k-row database is filtered in SQLite, not in the browser.
   // Only finished conditions travel. An unfinished one is not "match nothing",
   // it is "not asked yet".
+  const isDateProp = (id: string) => (config?.schema ?? []).some((p) => p.id === id && p.type === 'date');
   const serverFilters = (view0?.filters ?? [])
-    .filter(filterIsArmed)
+    .filter((f) => filterIsArmed(f, isDateProp(f.property)))
     .map((f) => ({ property: f.property, op: f.op, value: f.value, values: f.values, value2: f.value2 }));
   const serverSort = view0?.sort ?? null;
-  const fsKey = JSON.stringify([serverFilters, serverSort]);
+  // The viewer's day travels with every row query, so "today" resolves
+  // against it and not the server's. Part of the key so a tab left open
+  // overnight reloads with the new day.
+  const todayStr = today();
+  const fsKey = JSON.stringify([serverFilters, serverSort, todayStr]);
 
   // Loads ALL rows, in steps of 200 one after another. It used to stop at the
   // first page plus a "Load more" button — with the result that a board of 656
@@ -330,8 +302,9 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
         offset: acc.length,
         filters: serverFilters,
         sort: serverSort,
+        today: todayStr,
       });
-      if (epoch !== epochRef.current) return; // inzwischen neu geladen
+      if (epoch !== epochRef.current) return; // reloaded in the meantime
       const mapped: Row[] = res.rows.map((r) => ({
         id: r.id,
         title: r.title,
@@ -398,6 +371,95 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
   const view = view0;
   const schema = config?.schema ?? [];
 
+  // The open view's tab in sight (#113). A tab remembers its view, so a
+  // collection can open on one far along a strip that scrolls sideways on a
+  // phone, and the strip stayed at its start with nothing on screen saying
+  // which view was open. Only the strip moves: scrollIntoView would scroll the
+  // document as well, and pull a reader down to an embedded collection.
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const tab = toolbarRef.current?.querySelector<HTMLElement>('.view-tab.active');
+    // The nearest box that scrolls sideways: the toolbar on a phone, the strip
+    // of tabs where that is what scrolls.
+    let el = tab?.parentElement ?? null;
+    while (tab && el) {
+      if (el.scrollWidth > el.clientWidth) {
+        const box = el.getBoundingClientRect();
+        const r = tab.getBoundingClientRect();
+        if (r.left < box.left) el.scrollLeft -= box.left - r.left + 8;
+        else if (r.right > box.right) el.scrollLeft += r.right - box.right + 8;
+        break;
+      }
+      if (el === toolbarRef.current) break;
+      el = el.parentElement;
+    }
+  }, [view?.id, config?.views.length]);
+
+  // The inner horizontal scroller (the board's columns, the wide table) keeps
+  // its position per view, across tab switches and reloads. The vertical
+  // scroll belongs to `.page-body` and is remembered beside it (see Editor).
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Booleans, not the objects: re-run when the view becomes renderable (the
+  // config arrives after the mount, and the first rows after that) — but not
+  // on every config save or row page, which would yank a scrolled view back.
+  // Without this the effect below fires once while the loader is still up
+  // (rootRef is empty) and never again, so returning to a tab restores
+  // nothing — the position it was asked to remember is still in the store.
+  const viewReady = config !== null;
+  const rowsArrived = rows.length > 0;
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !viewId) return;
+    // The view's scroller mounts a render behind the state: retry until it is
+    // there and wide enough to take the position, then stop touching it.
+    let tries = 30;
+    let raf = 0;
+    const restore = () => {
+      const left = readViewScroll(collectionId, viewId);
+      if (!left) return;
+      const sc = root.querySelector<HTMLElement>('.board, .table-wrap, .tl-scroll');
+      if (sc && sc.scrollWidth > sc.clientWidth) {
+        sc.scrollLeft = left;
+        return;
+      }
+      if (--tries > 0) raf = requestAnimationFrame(restore);
+    };
+    raf = requestAnimationFrame(restore);
+    // Scroll events do not bubble, but a capture listener on the root still
+    // sees the inner scrollers' — and nothing else scrolls down here.
+    //
+    // Only user moves are remembered (same anchoring ratchet as the vertical
+    // scroll in Editor: late content growth shifts scrollLeft without a
+    // gesture, and that shift must not become the remembered position).
+    let lastGesture = 0;
+    const markGesture = () => {
+      lastGesture = Date.now();
+    };
+    const onScroll = (e: Event) => {
+      const el = e.target as HTMLElement | null;
+      if (
+        el instanceof HTMLElement &&
+        (el.classList.contains('board') || el.classList.contains('table-wrap') || el.classList.contains('tl-scroll'))
+      ) {
+        if (Date.now() - lastGesture < 2000) writeViewScroll(collectionId, viewId, el.scrollLeft);
+      }
+    };
+    root.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    root.addEventListener('wheel', markGesture, { passive: true });
+    root.addEventListener('touchmove', markGesture, { passive: true });
+    root.addEventListener('pointerdown', markGesture);
+    root.addEventListener('keydown', markGesture);
+    return () => {
+      cancelAnimationFrame(raf);
+      root.removeEventListener('scroll', onScroll, { capture: true });
+      root.removeEventListener('wheel', markGesture);
+      root.removeEventListener('touchmove', markGesture);
+      root.removeEventListener('pointerdown', markGesture);
+      root.removeEventListener('keydown', markGesture);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collectionId, viewId, viewReady, rowsArrived]);
+
   // Only the half that changed goes to the server. Sending both put this tab's
   // copy of the schema back on every view change, and that copy is as old as
   // the tab: a property an agent or a colleague added meanwhile vanished again
@@ -415,7 +477,20 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
     // Deliberately does NOT onNavigate() into the new row: creating an item
     // from a collection view should keep you looking at the collection, same
     // as Notion. Opening it is the same click as any other existing row.
-    await api.createPage(collectionId, 'Untitled', 'doc', presetProps);
+    // No title, like a page made anywhere else: the word "Untitled" is what the
+    // interface shows for that, in the reader's language. Stored, it stayed
+    // English in every language and turned up in search and exports.
+    const filters = view?.filters ?? [];
+    const props = collectionDefaults(schema, filters, presetProps, currentUser);
+    await api.createPage(collectionId, '', 'doc', props);
+    const typeOf = (propId: string) => schema.find((p) => p.id === propId)?.type;
+    const fits = (f: Filter) => {
+      const ty = typeOf(f.property);
+      return matchesFilter({ props }, f, ty === 'date', ty === 'number', ty === 'person', currentUser);
+    };
+    if (!filters.every(fits)) {
+      toast(t("The new row does not match this view's filters, so it is not shown here."));
+    }
     onPagesChanged();
   };
 
@@ -514,7 +589,10 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
     if (config.views.length <= 1) return;
     const rest = config.views.filter((x) => x.id !== v.id);
     void saveConfig({ ...config, views: rest });
-    if (v.id === viewId) setViewId(rest[0].id);
+    if (v.id === viewId) {
+      setViewId(rest[0].id);
+      if (!embed) writeViewId(collectionId, rest[0].id);
+    }
   };
 
   // Moving a view along the strip. The ＋ appends and nothing ever moved, so
@@ -554,10 +632,11 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
     }
     void saveConfig({ ...config, views: [...config.views, nv] });
     setViewId(nv.id);
+    if (!embed) writeViewId(collectionId, nv.id);
     setAddViewOpen(false);
   };
 
-  const viewRows = applyView(rows, view);
+  const viewRows = applyView(rows, view, schema, currentUser);
   const emptyLabel =
     rows.length > 0 && viewRows.length === 0
       ? t('No rows match the current filter.')
@@ -583,7 +662,7 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
   const dateProps = schema.filter((p) => p.type === 'date');
 
   const viewSwitcher = (
-    <div className="collection-toolbar">
+    <div className="collection-toolbar" ref={toolbarRef}>
       <div className="view-tabs">
         {config.views.map((v) => (
           <span key={v.id} className="view-tab-wrap">
@@ -794,11 +873,12 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
 
   return (
     <div
+      ref={rootRef}
       className={
         'collection-scroll' +
         (view.type === 'board' ? ' is-board' : '') +
         (embed ? ' is-embed' : '') +
-        (embed && (view.filters ?? []).some(filterIsArmed) ? ' is-filtered' : '')
+        (embed && (view.filters ?? []).some((f) => filterIsArmed(f, isDateProp(f.property))) ? ' is-filtered' : '')
       }
     >
       {viewSwitcher}
@@ -814,6 +894,7 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
         <BoardView
           rows={viewRows}
           schema={visibleSchema}
+          allProps={schema}
           groupBy={view.groupBy || schema.find((p) => p.type === 'select')?.id || ''}
           tagColors={tagColors}
           commentCounts={commentCounts}
@@ -826,7 +907,7 @@ export default function CollectionView({ collectionId, pages, tagColors, onNavig
           }}
           onTrashRow={trashRow}
           onAddInColumn={(groupBy, optId) =>
-            void addRow(optId === UNSET ? {} : { [groupBy]: groupValueFor(schema, groupBy, optId) })
+            void addRow({ [groupBy]: groupValueFor(schema, groupBy, optId) })
           }
         />
       ) : view.type === 'gallery' ? (
@@ -1069,7 +1150,7 @@ function FormView({
               placeholder={t('Name of the entry')}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void submit();
+                if (e.key === 'Enter' && !imeComposing(e)) void submit();
               }}
             />
           </label>
@@ -1162,6 +1243,249 @@ export function formField(def: PropDef, value: unknown, onChange: (v: unknown) =
 
 // ---- Filter & sort controls ----
 
+// One date bound of a filter: either a calendar picker or a relative day such
+// as today-1M. The toggle only changes how the value is ENTERED — both write
+// the same Filter.value string, a YYYY-MM-DD day or a word the server
+// resolves anew on every query (see resolveSmartDate in format.ts), so the
+// view stays live.
+function DateFilterValue({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  // Exact or relative is a STICKY choice, not derived from the value: clearing
+  // the field to type a new word must not fling the picker back to Exact.
+  // It only initialises from the value (a stored word reopens as relative)
+  // and changes on an explicit toggle click.
+  const [relative, setRelative] = useState(
+    () => value !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(value),
+  );
+  // Labels are built during render, never as a module constant: a list
+  // resolved once at import keeps its language for the life of the tab.
+  const presets: { token: string; label: string }[] = [
+    { token: 'today', label: t('Today') },
+    { token: 'yesterday', label: t('Yesterday') },
+    { token: 'tomorrow', label: t('Tomorrow') },
+    { token: 'today-7d', label: t('7 days ago') },
+    { token: 'today-30d', label: t('30 days ago') },
+    { token: 'today-1M', label: t('A month ago') },
+    { token: 'today-3M', label: t('3 months ago') },
+    { token: 'today-1Y', label: t('A year ago') },
+    { token: 'today+7d', label: t('In 7 days') },
+    { token: 'today+1M', label: t('In a month') },
+  ];
+  const exact = !relative;
+  const resolved = resolveSmartDate(value);
+  const picked = presets.some((p) => p.token === value) ? value : 'custom';
+  return (
+    <div className="fs-date">
+      <div className="fs-seg">
+        <button
+          type="button"
+          className={exact ? 'on' : ''}
+          onClick={() => {
+            // Baking the word in: switching to Exact keeps the day the word
+            // names today, or clears an already-empty field.
+            if (relative) {
+              setRelative(false);
+              onChange(resolved ?? '');
+            }
+          }}
+        >
+          {t('Exact')}
+        </button>
+        <button
+          type="button"
+          className={exact ? '' : 'on'}
+          onClick={() => {
+            if (exact) {
+              setRelative(true);
+              onChange('today');
+            }
+          }}
+        >
+          {t('Relative')}
+        </button>
+      </div>
+      {exact ? (
+        <input
+          className="prop-input"
+          type="date"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      ) : (
+        <>
+          <select
+            className="prop-select"
+            value={picked}
+            onChange={(e) =>
+              onChange(e.target.value === 'custom' ? (picked === 'custom' ? value : 'today') : e.target.value)
+            }
+          >
+            {presets.map((p) => (
+              <option key={p.token} value={p.token}>
+                {p.label}
+              </option>
+            ))}
+            <option value="custom">{t('Custom…')}</option>
+          </select>
+          <input
+            className="prop-input"
+            type="text"
+            value={value}
+            placeholder="today-1M" // i18n-ok: example token, identical in every language
+            onChange={(e) => onChange(e.target.value)}
+          />
+          {value !== '' &&
+            (resolved ? (
+              <div className="fs-hint">{t('Resolves to {date}', { date: formatDay(resolved) })}</div>
+            ) : isReadableDay(value) ? null : (
+              <div className="fs-hint">{t('Unknown relative day. Try today-1M.')}</div>
+            ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** "@me" in a person filter: whoever opens the view. Only the filter knows the
+ *  marker. A cell that holds it shows the text, never the reader's own face,
+ *  which would make a row look like everybody's own. */
+function MeChip() {
+  const me = useCurrentUser();
+  const label = t('Current user');
+  return (
+    <span className="prop-person" title={me?.name ? `${label} (${me.name})` : label}>
+      <span
+        className="cp-avatar prop-person-av"
+        style={{ background: me?.avatar ? 'transparent' : me?.color || nameColor(me?.name ?? '') }}
+      >
+        {me?.avatar ? <img src={me.avatar} alt="" /> : initials(me?.name ?? '')}
+      </span>
+      <span className="prop-person-name">
+        {label}
+        {me?.name ? <span className="fs-person-mename"> ({me.name})</span> : null}
+      </span>
+    </span>
+  );
+}
+
+/** The people a person filter can name: Current user first, which is whoever
+ *  opens the view, then the members of the workspaces this account sees. */
+function PersonFilterValue({ filter, onChange }: { filter: Filter; onChange: (patch: Partial<Filter>) => void }) {
+  const [members, setMembers] = useState<Member[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void loadMembers().then((m) => alive && setMembers(m));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const picked = filterValues(filter);
+  const q = query.trim().toLowerCase();
+  const filtered = members.filter((m) => m.name.toLowerCase().includes(q) || m.userId.toLowerCase().includes(q));
+  const holds = (m: Member) => picked.includes(m.userId) || picked.includes(m.name);
+
+  const toggle = (v: string) => {
+    let next: string[];
+    if (v === '@me') {
+      next = picked.includes('@me') ? picked.filter((x) => x !== '@me') : [...picked, '@me'];
+    } else {
+      const m = members.find((x) => x.userId === v || x.name === v);
+      if (m) {
+        const on = holds(m);
+        next = on ? picked.filter((x) => x !== m.userId && x !== m.name) : [...picked, m.userId];
+      } else {
+        next = picked.includes(v) ? picked.filter((x) => x !== v) : [...picked, v];
+      }
+    }
+    onChange({ values: next, value: '' });
+  };
+
+  return (
+    <div className="relation-value fs-person-value" ref={boxRef}>
+      <button
+        type="button"
+        className="relation-open fs-person-btn"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {picked.length ? (
+          <span className="fs-person-chips">
+            {picked.map((id) => (
+              id === '@me' ? <MeChip key={id} /> : <PersonChip key={id} raw={id} members={members} />
+            ))}
+          </span>
+        ) : (
+          <span className="prop-empty">{t('＋ Person')}</span>
+        )}
+      </button>
+      {open && (
+        <div className="menu relation-menu fs-person-menu">
+          <input
+            className="prop-input"
+            autoFocus
+            placeholder={t('Search or type a name…')}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setOpen(false);
+                return;
+              }
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              if (filtered.length === 1) toggle(filtered[0].userId);
+              else if (query.trim()) toggle(query.trim());
+            }}
+          />
+          <div className="relation-options">
+            <button
+              type="button"
+              className={'relation-option' + (picked.includes('@me') ? ' on' : '')}
+              onClick={() => toggle('@me')}
+            >
+              <span className="relation-check">{picked.includes('@me') ? '✓' : ''}</span>
+              <MeChip />
+            </button>
+            {filtered.map((m) => (
+              <button
+                key={m.userId}
+                type="button"
+                className={'relation-option' + (holds(m) ? ' on' : '')}
+                onClick={() => toggle(m.userId)}
+              >
+                <span className="relation-check">{holds(m) ? '✓' : ''}</span>
+                <PersonChip raw={m.userId} members={members} />
+              </button>
+            ))}
+            {q && !filtered.some((m) => m.name.toLowerCase() === q || m.userId.toLowerCase() === q) && q !== '@me' && (
+              <button type="button" className="relation-option" onClick={() => toggle(query.trim())}>
+                <span className="relation-check">{picked.includes(query.trim()) ? '✓' : ''}</span>
+                <span className="prop-person">
+                  <span className="prop-person-name">{t('Use “{name}”', { name: query.trim() })}</span>
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function FilterSortControls({
   schema,
   view,
@@ -1226,8 +1550,8 @@ function FilterSortControls({
     }
     if (prop.type === 'checkbox') {
       return [
-        { value: 'true', label: 'Checked' },
-        { value: 'false', label: 'Unchecked' },
+        { value: 'true', label: t('Checked') },
+        { value: 'false', label: t('Unchecked') },
       ];
     }
     // A relation stores page ids. Offering a free-text box here meant filtering
@@ -1282,7 +1606,7 @@ function FilterSortControls({
   function takesSeveral(propId: string): boolean {
     const ty = schema.find((p) => p.id === propId)?.type;
     return (
-      ty === 'select' || ty === 'multiselect' || ty === 'relation' || ty === 'backrelation'
+      ty === 'select' || ty === 'multiselect' || ty === 'relation' || ty === 'backrelation' || ty === 'person'
     );
   }
 
@@ -1292,7 +1616,7 @@ function FilterSortControls({
         className={'btn-sm' + (filters.length ? ' active' : '')}
         onClick={() => setOpen(open === 'filter' ? null : 'filter')}
       >
-        <FilterIcon size={14} /> Filter{filters.length ? ` (${filters.length})` : ''}
+        <FilterIcon size={14} /> {t('Filter')}{filters.length ? ` (${filters.length})` : ''}
       </button>
       <button
         className={'btn-sm' + (sort ? ' active' : '')}
@@ -1327,8 +1651,17 @@ function FilterSortControls({
               next[i] = { ...f, ...u };
               onChange({ filters: next });
             };
+            // Keyed by what the condition IS, not where it sits: keying by
+            // index moved the Exact/Relative toggle's sticky state onto the
+            // wrong row when a filter above was removed. The occurrence count
+            // keeps two conditions on the same property apart.
+            const occurrence = filters
+              .slice(0, i)
+              .filter((g) => g.property === f.property && (g.op ?? '') === (f.op ?? '')).length;
+            const rowKey = `${f.property}::${f.op ?? ''}::${occurrence}`;
             const propType = schema.find((p) => p.id === f.property)?.type;
             const isDate = propType === 'date';
+            const isPerson = propType === 'person';
             const picked = filterValues(f);
             const several = takesSeveral(f.property) && (op === 'is' || op === 'is_not');
             // A tick list writes `values`, everything else writes `value` — the
@@ -1339,7 +1672,7 @@ function FilterSortControls({
               patch({ values: next, value: '' });
             };
             return (
-              <div key={i} className="fs-filter">
+              <div key={rowKey} className="fs-filter">
                 <div className="fs-filter-head">
                   <span className="fs-label">{propName(f.property)}</span>
                   <select
@@ -1374,7 +1707,9 @@ function FilterSortControls({
                 </div>
                 {hasValueInput(op) && (
                   <div className="fs-filter-value">
-                    {several && options.length > 0 ? (
+                    {isPerson && (op === 'is' || op === 'is_not') ? (
+                      <PersonFilterValue filter={f} onChange={patch} />
+                    ) : several && options.length > 0 ? (
                       <div className="fs-checks">
                         {options.map((o) => (
                           <label key={o.value} className={'fs-check' + (picked.includes(o.value) ? ' on' : '')}>
@@ -1388,21 +1723,29 @@ function FilterSortControls({
                         ))}
                       </div>
                     ) : op === 'between' ? (
-                      <div className="fs-range">
-                        <input
-                          className="prop-input"
-                          type={isDate ? 'date' : 'number'}
-                          value={f.value}
-                          onChange={(e) => patch({ value: e.target.value })}
-                        />
-                        <span className="fs-range-sep">–</span>
-                        <input
-                          className="prop-input"
-                          type={isDate ? 'date' : 'number'}
-                          value={f.value2 ?? ''}
-                          onChange={(e) => patch({ value2: e.target.value })}
-                        />
-                      </div>
+                      isDate ? (
+                        <div className="fs-range">
+                          <DateFilterValue value={f.value} onChange={(v) => patch({ value: v })} />
+                          <span className="fs-range-sep">–</span>
+                          <DateFilterValue value={f.value2 ?? ''} onChange={(v) => patch({ value2: v })} />
+                        </div>
+                      ) : (
+                        <div className="fs-range">
+                          <input
+                            className="prop-input"
+                            type="number"
+                            value={f.value}
+                            onChange={(e) => patch({ value: e.target.value })}
+                          />
+                          <span className="fs-range-sep">–</span>
+                          <input
+                            className="prop-input"
+                            type="number"
+                            value={f.value2 ?? ''}
+                            onChange={(e) => patch({ value2: e.target.value })}
+                          />
+                        </div>
+                      )
                     ) : options.length > 0 ? (
                       <select
                         className="prop-select"
@@ -1416,14 +1759,12 @@ function FilterSortControls({
                           </option>
                         ))}
                       </select>
+                    ) : isDate ? (
+                      <DateFilterValue value={f.value} onChange={(v) => patch({ value: v, values: undefined })} />
                     ) : (
                       <input
                         className="prop-input"
-                        // A date needs a picker, not a box you have to spell
-                        // 2026-08-18 into by hand. That, plus the empty
-                        // condition emptying the table, was the whole of
-                        // "date filtering does not work".
-                        type={isDate ? 'date' : propType === 'number' ? 'number' : 'text'}
+                        type={propType === 'number' ? 'number' : 'text'}
                         value={f.value}
                         placeholder={t('value')}
                         onChange={(e) => patch({ value: e.target.value, values: undefined })}
@@ -1431,7 +1772,12 @@ function FilterSortControls({
                     )}
                   </div>
                 )}
-                {!filterIsArmed(f) && <div className="fs-hint">{t('Not filtering yet. Pick a value.')}</div>}
+                {/* One hint at a time: a date field that is not a day yet
+                    already says so itself (see DateFilterValue). */}
+                {!filterIsArmed(f, isDate) &&
+                  !(isDate && [f.value ?? '', ...(op === 'between' ? [f.value2 ?? ''] : [])].some((v) => v !== '' && !isReadableDay(v))) && (
+                    <div className="fs-hint">{t('Not filtering yet. Pick a value.')}</div>
+                  )}
               </div>
             );
           })}
@@ -1554,12 +1900,31 @@ function BoardCardProps({
     (p) => (p.type === 'select' || p.type === 'multiselect') && isBlank(row.props[p.id]),
   );
 
-  const factRow = (p: PropDef) => (
-    <span key={p.id} className="card-fact">
-      {needsLabel(p, plan.facts.length) && <span className="card-fact-label">{p.name}</span>}
-      <PropertyValue def={p} value={row.props[p.id]} readOnly compact />
-    </span>
-  );
+  const factRow = (p: PropDef) => {
+    // A checkbox or a checklist is something you tick, not something you read:
+    // it stays live in the compact row, where every other fact is display only
+    // — a disabled checkbox on a card reads as a broken one.
+    const tickable = p.type === 'checkbox' || p.type === 'checklist';
+    return (
+      <span
+        key={p.id}
+        className="card-fact"
+        /* A tick is a tick. The card's own click opens the row, so without
+           this the tick and the open happen together. Only the tickable facts
+           claim the click — pressing any other one still opens the card. */
+        onClick={tickable ? (e) => e.stopPropagation() : undefined}
+      >
+        {needsLabel(p, plan.facts.length) && <span className="card-fact-label">{p.name}</span>}
+        <PropertyValue
+          def={p}
+          value={row.props[p.id]}
+          readOnly={!tickable}
+          compact
+          onChange={(nv) => onSetProp(row.id, p.id, nv)}
+        />
+      </span>
+    );
+  };
 
   const contactIcon = (p: PropDef) => {
     const kind = contactKind(p, row.props[p.id]);
@@ -1636,6 +2001,7 @@ function BoardCardProps({
 function BoardView({
   rows,
   schema,
+  allProps,
   groupBy,
   tagColors,
   commentCounts,
@@ -1648,7 +2014,13 @@ function BoardView({
   onAddInColumn,
 }: {
   rows: Row[];
+  /** What the cards show: the view's visible properties. */
   schema: PropDef[];
+  /** Every property, hidden ones included. The board looks its grouping
+      property up here: hiding it in a view takes it off the cards, where it
+      repeats the column heading anyway, and used to take the whole board with
+      it, which then asked for a select property to be created (#112). */
+  allProps: PropDef[];
   groupBy: string;
   tagColors: Record<string, string>;
   commentCounts: Record<string, number>;
@@ -1667,7 +2039,7 @@ function BoardView({
   // card so it survives a re-render, and forgotten on leaving the view — an
   // opened card is a glance, not a setting.
   const [openCards, setOpenCards] = useState<Set<string>>(new Set());
-  // Zeiger-basiertes Ziehen statt des ruckeligen nativen Drags (siehe boardDrag).
+  // Dragging by pointer rather than the jerky native drag (see boardDrag).
   const { drag, armedRow, startDrag, consumeClick } = useBoardDrag((rowId, toCol) =>
     onDrop(rowId, groupBy, toCol),
   );
@@ -1676,8 +2048,8 @@ function BoardView({
   // column heading and the cell always say the same thing.
   const [relColumns, setRelColumns] = useState<RelOption[]>([]);
   const groupTarget =
-    schema.find((p) => p.id === groupBy)?.type === 'relation'
-      ? (schema.find((p) => p.id === groupBy)?.relationCollection ?? '')
+    allProps.find((p) => p.id === groupBy)?.type === 'relation'
+      ? (allProps.find((p) => p.id === groupBy)?.relationCollection ?? '')
       : '';
   useEffect(() => {
     if (!groupTarget) {
@@ -1698,7 +2070,7 @@ function BoardView({
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [moveMenu]);
-  const prop = schema.find((p) => p.id === groupBy);
+  const prop = allProps.find((p) => p.id === groupBy);
   if (!prop || (prop.type !== 'select' && prop.type !== 'multiselect' && prop.type !== 'relation')) {
     return (
       <div className="board-empty">
@@ -1772,12 +2144,12 @@ function BoardView({
                   (drag?.rowId === r.id && drag.fromCol === col.id ? ' is-dragging' : '') +
                   (armedRow === r.id ? ' is-armed' : '')
                 }
-                onPointerDown={(e) => startDrag(e, r.id, col.id, r.title || 'Untitled')}
+                onPointerDown={(e) => startDrag(e, r.id, col.id, r.title || t('Untitled'))}
                 onClick={(e) => {
                   // Do NOT open after a drag — otherwise every move jumps
                   // straight into the card.
                   if (consumeClick()) return;
-                  openPage(e, r.id, { onNavigate, onOpenInNewTab });
+                  openCollectionRow(e, r.id, { onNavigate, onOpenInNewTab });
                 }}
                 onAuxClick={(e) => openPageAux(e, r.id, { onNavigate, onOpenInNewTab })}
                 // Right-click opens the card's own menu, the same one behind
@@ -1792,7 +2164,7 @@ function BoardView({
                 <div className="board-card-top">
                   <div className="board-card-title">
                     {r.icon && <span className="inline-icon"><PageIcon icon={r.icon} size={14} /> </span>}
-                    {r.title || 'Untitled'}
+                    {r.title || t('Untitled')}
                   </div>
                   {/* OUTSIDE the title: it clamps to four lines, and anything
                       inside a clamped box is part of the text flow — the mark
@@ -1834,7 +2206,7 @@ function BoardView({
                         <button
                           onClick={() => {
                             setMoveMenu(null);
-                            onNavigate(r.id);
+                            openCollectionRow({}, r.id, { onNavigate, onOpenInNewTab });
                           }}
                         >
                           <SquareArrowOutUpRight size={15} /> {t('Open')}
@@ -1914,7 +2286,7 @@ function BoardView({
         </div>
       ))}
 
-      {/* Die schwebende Karte folgt dem Zeiger. Als letztes Kind mit
+      {/* The floating card follows the pointer. The last child, with
           position:fixed so it sits above everything; pointer-events:none so it
           does not disturb hit testing underneath. */}
       {drag && drag.title && (
@@ -2021,12 +2393,16 @@ function TableView({
     const widthAt = (clientX: number) => Math.max(64, Math.round(from + clientX - x0));
     document.body.classList.add('is-col-resizing');
     const move = (ev: PointerEvent) => setDrag({ key, px: widthAt(ev.clientX) });
-    const up = (ev: PointerEvent) => {
+    const stop = () => {
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', stop);
       document.body.classList.remove('is-col-resizing');
-      const px = widthAt(ev.clientX);
       setDrag(null);
+    };
+    const up = (ev: PointerEvent) => {
+      stop();
+      const px = widthAt(ev.clientX);
       // A click that moved nothing is not a resize. Without this the two clicks
       // of a double-click each stored the unchanged width first, and the reset
       // behind them had to undo two writes nobody asked for.
@@ -2036,6 +2412,10 @@ function TableView({
     };
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', up);
+    // A touch the browser takes over for scrolling ends in pointercancel, not
+    // pointerup. Without this the body kept is-col-resizing, and no text could
+    // be selected anywhere until a reload.
+    document.addEventListener('pointercancel', stop);
   };
 
   // Double-click gives a column back to the content: the entry is REMOVED
@@ -2143,11 +2523,11 @@ function TableView({
                   ) : null}
                   <button
                     className="db-title-link"
-                    onClick={(e) => openPage(e, r.id, { onNavigate, onOpenInNewTab })}
+                    onClick={(e) => openCollectionRow(e, r.id, { onNavigate, onOpenInNewTab })}
                     onAuxClick={(e) => openPageAux(e, r.id, { onNavigate, onOpenInNewTab })}
                   >
                     {r.icon && <span className="inline-icon"><PageIcon icon={r.icon} size={14} /> </span>}
-                    {r.title || 'Untitled'}
+                    {r.title || t('Untitled')}
                   </button>
                   {/* Presence was drawn on the board card and nowhere else, so
                       anybody working in the table saw nothing at all — which is
@@ -2407,7 +2787,7 @@ function TimelineView({
                   <div
                     className="tl-label"
                     style={{ width: LABELW }}
-                    onClick={(e) => openPage(e, row.id, { onNavigate, onOpenInNewTab })}
+                    onClick={(e) => openCollectionRow(e, row.id, { onNavigate, onOpenInNewTab })}
                     onAuxClick={(e) => openPageAux(e, row.id, { onNavigate, onOpenInNewTab })}
                     title={row.title}
                   >
@@ -2416,18 +2796,18 @@ function TimelineView({
                         <PageIcon icon={row.icon} size={14} />
                       </span>
                     )}
-                    <span className="tl-label-text">{row.title || 'Untitled'}</span>
+                    <span className="tl-label-text">{row.title || t('Untitled')}</span>
                   </div>
                   <div className="tl-track" style={{ width: gridWidth }}>
                     <div className="tl-today-line" style={{ left: todayLeft }} />
                     <div
                       className="tl-bar"
                       style={{ left, width }}
-                      onClick={(e) => openPage(e, row.id, { onNavigate, onOpenInNewTab })}
+                      onClick={(e) => openCollectionRow(e, row.id, { onNavigate, onOpenInNewTab })}
                       onAuxClick={(e) => openPageAux(e, row.id, { onNavigate, onOpenInNewTab })}
                       title={row.title}
                     >
-                      <span className="tl-bar-label">{row.title || 'Untitled'}</span>
+                      <span className="tl-bar-label">{row.title || t('Untitled')}</span>
                     </div>
                   </div>
                 </div>
@@ -2514,12 +2894,12 @@ function CalendarView({
                 <button
                   key={r.id}
                   className="calendar-event"
-                  onClick={(e) => openPage(e, r.id, { onNavigate, onOpenInNewTab })}
+                  onClick={(e) => openCollectionRow(e, r.id, { onNavigate, onOpenInNewTab })}
                   onAuxClick={(e) => openPageAux(e, r.id, { onNavigate, onOpenInNewTab })}
                   title={r.title}
                 >
                   {r.icon && <span className="inline-icon"><PageIcon icon={r.icon} size={14} /> </span>}
-                  {r.title || 'Untitled'}
+                  {r.title || t('Untitled')}
                   {!!r.tags?.length && (
                     <span className="cal-event-tags">
                       {r.tags.map((t) => (

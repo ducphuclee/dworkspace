@@ -4,8 +4,10 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +31,13 @@ var Version = "1.6.9"
 // Backup writes a consistent gzip'd tar of the workspace: the SQLite DB
 // (snapshotted with VACUUM INTO so WAL contents are included) plus all uploads.
 // Safe to run against a live instance (WAL allows a concurrent reader).
+//
+// A file under files/ that cannot be opened is left out and everything else
+// still goes in; Backup then returns a *BackupIncomplete naming it. It used to
+// stop at the first such file, drop every file after it, and report success,
+// so a cron job checking the exit status kept a backup that was missing data
+// (#109). Any other failure, a full disk say, removes the half-written archive
+// rather than leaving a file that looks like a backup.
 func Backup(dataDir, dest string) error {
 	dbPath := filepath.Join(dataDir, DBFile)
 	if _, err := os.Stat(dbPath); err != nil {
@@ -52,30 +61,89 @@ func Backup(dataDir, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
 	gz := gzip.NewWriter(out)
-	defer gz.Close()
 	tw := tar.NewWriter(gz)
-	defer tw.Close()
-
-	if err := tarFile(tw, snap, DBFile); err != nil {
+	fail := func(err error) error {
+		tw.Close()
+		gz.Close()
+		out.Close()
+		os.Remove(dest)
 		return err
 	}
+
+	if err := tarFile(tw, snap, DBFile); err != nil {
+		return fail(err)
+	}
+	var skipped []string
 	filesDir := filepath.Join(dataDir, "files")
-	filepath.Walk(filesDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+	walkErr := filepath.Walk(filesDir, func(path string, info os.FileInfo, err error) error {
+		rel, _ := filepath.Rel(dataDir, path)
+		rel = filepath.ToSlash(rel)
+		if err != nil {
+			// No uploads yet is not a gap; an unreadable directory is.
+			if path == filesDir && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			skipped = append(skipped, rel)
 			return nil
 		}
-		rel, _ := filepath.Rel(dataDir, path)
-		return tarFile(tw, path, filepath.ToSlash(rel))
+		if info.IsDir() {
+			return nil
+		}
+		if err := tarFile(tw, path, rel); err != nil {
+			if errors.Is(err, errUnreadable) {
+				skipped = append(skipped, rel)
+				return nil
+			}
+			return err
+		}
+		return nil
 	})
+	if walkErr != nil {
+		return fail(walkErr)
+	}
+	// Closing is part of writing: the end of the archive reaches the disk here,
+	// so a full disk shows up in these errors and nowhere else.
+	if err := tw.Close(); err != nil {
+		return fail(err)
+	}
+	if err := gz.Close(); err != nil {
+		return fail(err)
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(dest)
+		return err
+	}
+	if len(skipped) > 0 {
+		return &BackupIncomplete{Skipped: skipped}
+	}
 	return nil
 }
+
+// BackupIncomplete is the archive that was written without some files,
+// because they could not be read. Everything else is in it.
+type BackupIncomplete struct {
+	Skipped []string
+}
+
+func (e *BackupIncomplete) Error() string {
+	const show = 10
+	names, more := e.Skipped, ""
+	if len(names) > show {
+		names, more = names[:show], fmt.Sprintf(" and %d more", len(e.Skipped)-show)
+	}
+	return fmt.Sprintf("%d file(s) could not be read and are not in the archive: %s%s",
+		len(e.Skipped), strings.Join(names, ", "), more)
+}
+
+// errUnreadable marks a file that could not be opened. Nothing has been written
+// for it yet, so it can be left out without damaging the archive.
+var errUnreadable = errors.New("unreadable")
 
 func tarFile(tw *tar.Writer, path, name string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errUnreadable, err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
@@ -86,7 +154,9 @@ func tarFile(tw *tar.Writer, path, name string) error {
 	if err := tw.WriteHeader(hdr); err != nil {
 		return err
 	}
-	_, err = io.Copy(tw, f)
+	// Exactly the size the header promised: a file that grows while it is
+	// copied would otherwise fail the archive, one that shrinks corrupts it.
+	_, err = io.CopyN(tw, f, info.Size())
 	return err
 }
 

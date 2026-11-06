@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // A collection turns a page into a small database: its child pages are the
@@ -155,6 +156,109 @@ type rowFilter struct {
 	Prop, Op, Value string
 	Values          []string
 	Value2          string
+	// Kind is the property's type where where() has to compare differently,
+	// "number" or "checkbox", and empty otherwise. Set per query by
+	// typeFilters, because where() has no schema.
+	Kind string
+}
+
+// typeFilters tells each condition what kind of property it is on, where
+// that changes the comparison. A number is stored as a JSON number and a
+// ticked box as JSON true, and comparing either with the filter's text
+// matched nothing: "Qty is 5" and "Done is Checked" found no rows (#95).
+func (s *Server) typeFilters(collectionID string, filters []rowFilter) []rowFilter {
+	schema, _, err := s.loadCollection(collectionID)
+	if err != nil {
+		return filters
+	}
+	kinds := map[string]string{}
+	for _, p := range schema {
+		id, _ := p["id"].(string)
+		switch t, _ := p["type"].(string); t {
+		case "number", "checkbox":
+			kinds[id] = t
+		}
+	}
+	out := make([]rowFilter, len(filters))
+	for i, f := range filters {
+		f.Kind = kinds[f.Prop]
+		out[i] = f
+	}
+	return out
+}
+
+// resolvePersonFilters resolves "@me" in filters on PERSON properties of the
+// collection to the viewer's ID (and name), so a view "Assignee is Me" works
+// dynamically for whoever opens it.
+func (s *Server) resolvePersonFilters(collectionID string, filters []rowFilter, u *user) []rowFilter {
+	schema, _, err := s.loadCollection(collectionID)
+	if err != nil {
+		return filters
+	}
+	persons := map[string]bool{}
+	for _, p := range schema {
+		if id, _ := p["id"].(string); id != "" {
+			if t, _ := p["type"].(string); t == "person" {
+				persons[id] = true
+			}
+		}
+	}
+	if len(persons) == 0 {
+		return filters
+	}
+	out := make([]rowFilter, len(filters))
+	for i, f := range filters {
+		if persons[f.Prop] {
+			f = f.resolvePerson(u)
+		}
+		out[i] = f
+	}
+	return out
+}
+
+// resolvePerson turns "@me" into the person asking: their id, and their name
+// as well, because a person an agent wrote as plain text is matched by name,
+// the way the chip in the browser matches it. Nobody signed in is nobody, a
+// value no row holds, so the condition keeps filtering instead of dropping
+// out the way a condition without a value does.
+//
+// Only where whole values are compared. Under contains, "@me" is text like
+// any other, the same as in the browser (matchesFilter).
+func (f rowFilter) resolvePerson(u *user) rowFilter {
+	if f.Op != "" && f.Op != "is" && f.Op != "is_not" {
+		return f
+	}
+	target := []string{"__nobody__"}
+	if u != nil && u.ID != "" {
+		target = []string{u.ID}
+		if u.Name != "" && u.Name != u.ID {
+			target = append(target, u.Name)
+		}
+	}
+	expand := func(v string) []string {
+		if v == "@me" {
+			return target
+		}
+		return []string{v}
+	}
+	isMe := f.Value == "@me"
+	if len(f.Values) > 0 {
+		var next []string
+		for _, v := range f.Values {
+			next = append(next, expand(v)...)
+		}
+		f.Values = next
+	} else if isMe {
+		f.Values = target
+	}
+	if isMe {
+		if u != nil && u.ID != "" {
+			f.Value = u.ID
+		} else {
+			f.Value = "__nobody__"
+		}
+	}
+	return f
 }
 
 // vals is what the condition actually compares against: the set if there is one,
@@ -203,6 +307,10 @@ func (f rowFilter) where() (string, []any) {
 	if !safePropID(f.Prop) {
 		return "", nil
 	}
+	// A relative day ("today-1M") names a different date every day. It is
+	// resolved per query in collectionRowsQuery (date properties only, so
+	// a status option named "Today" keeps working) — never here, where the
+	// property type is out of reach.
 	ex := "json_extract(props, '$." + f.Prop + "')"
 	op := f.Op
 	if op == "" {
@@ -213,6 +321,23 @@ func (f rowFilter) where() (string, []any) {
 		}
 	}
 	vals := f.vals()
+	// A half-typed relative day ("today-") is not a value yet. Comparing it
+	// literally would empty the table mid-keystroke, so the condition waits
+	// instead, under the same rule the interface applies before sending (see
+	// filterIsArmed). Finished words on non-date properties still compare
+	// literally; only the dangling sign is special.
+	if op != "is_empty" && op != "is_not_empty" {
+		if isUnfinishedRelativeDay(f.Value) || isUnfinishedRelativeDay(f.Value2) {
+			return "", nil
+		}
+		kept := make([]string, 0, len(vals))
+		for _, v := range vals {
+			if !isUnfinishedRelativeDay(v) {
+				kept = append(kept, v)
+			}
+		}
+		vals = kept
+	}
 	// A condition with nothing to compare against does not filter. It used
 	// to compare with the empty string and therefore match nothing, so the
 	// moment you added "Date is …" the table went blank before you had
@@ -229,6 +354,11 @@ func (f rowFilter) where() (string, []any) {
 	anyOf := make([]any, len(vals))
 	for i, v := range vals {
 		anyOf[i] = v
+	}
+	if op == "is" || op == "is_not" {
+		if cond, args, ok := f.typedIs(ex, op, vals); ok {
+			return cond, args
+		}
 	}
 	// The value may be stored as a scalar or inside a list (multiselect, a
 	// relation): both spellings have to answer the same question.
@@ -269,6 +399,68 @@ func (f rowFilter) where() (string, []any) {
 	return "", nil
 }
 
+// typedIs is "is" and "is not" on a number or a checkbox, compared the way the
+// browser compares them in its second pass (matchesFilter). ok is false where
+// the plain text comparison applies.
+//
+// A number matches as a number, so 5 and 5.0 are one value, and still as text,
+// because a number written as text through the API ("5") always matched.
+// A box matches ticked when it holds JSON true; a box nobody touched has no
+// value at all and counts as unticked, as it does on screen.
+func (f rowFilter) typedIs(ex, op string, vals []string) (string, []any, bool) {
+	var cond string
+	var args []any
+	switch f.Kind {
+	case "number":
+		var nums, texts []any
+		for _, v := range vals {
+			if n, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+				nums = append(nums, n)
+				texts = append(texts, v)
+			}
+		}
+		if len(nums) == 0 {
+			return "", nil, false
+		}
+		holders := strings.TrimSuffix(strings.Repeat("?, ", len(nums)), ", ")
+		cond = "(" + ex + " IN (" + holders + ") OR " + ex + " IN (" + holders + "))"
+		args = append(nums, texts...)
+		if op == "is_not" {
+			return "(" + ex + " IS NULL OR NOT " + cond + ")", args, true
+		}
+		return cond, args, true
+	case "checkbox":
+		var ticked, unticked bool
+		for _, v := range vals {
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "true":
+				ticked = true
+			case "false":
+				unticked = true
+			}
+		}
+		if !ticked && !unticked {
+			return "", nil, false
+		}
+		// COALESCE, because a missing value makes json_type NULL, and NOT NULL
+		// is NULL too: the untouched box would drop out of "is Unchecked".
+		isTicked := "COALESCE(json_type(props, '$." + f.Prop + "'), '') = 'true'"
+		switch {
+		case ticked && unticked:
+			cond = "1 = 1"
+		case ticked:
+			cond = isTicked
+		default:
+			cond = "NOT " + isTicked
+		}
+		if op == "is_not" {
+			return "NOT (" + cond + ")", nil, true
+		}
+		return cond, nil, true
+	}
+	return "", nil, false
+}
+
 // collectionRowsQuery filters, sorts and paginates a collection's rows in
 // SQLite and injects computed (rollup/formula/relation) values. Shared by the
 // REST handler and the MCP query_rows tool so both behave identically.
@@ -276,13 +468,35 @@ func (f rowFilter) where() (string, []any) {
 // flat is ANDed as it stands; groups are ORed, the conditions inside one group
 // ANDed, and the two together read "this AND (that OR those)". A group with no
 // complete condition constrains nothing.
-func (s *Server) collectionRowsQuery(u *user, colID string, flat []rowFilter, groups [][]rowFilter, sortParam string, limit, offset int) (list []map[string]any, total int, err error) {
+//
+// today is the day relative date words ("today", "today-1M") resolve against:
+// the viewer's day, sent by the interface with every query. Zero means the
+// caller does not know it (agents, old clients) and the server's day applies.
+func (s *Server) collectionRowsQuery(u *user, colID string, flat []rowFilter, groups [][]rowFilter, sortParam string, limit, offset int, today time.Time) (list []map[string]any, total int, err error) {
+	now := today
+	if now.IsZero() {
+		now = time.Now()
+	}
+	// A relative day names a different date every day. Resolve it now, per
+	// query, so a saved view stays live, and only on date properties (see
+	// resolveSmartDates), so a status option named "Today" keeps working.
+	// Similarly, "@me" in person properties resolves to the viewing user.
+	flat = s.typeFilters(colID, s.resolvePersonFilters(colID, s.resolveSmartDates(colID, flat, now), u))
+	resolved := make([][]rowFilter, len(groups))
+	for i, g := range groups {
+		resolved[i] = s.typeFilters(colID, s.resolvePersonFilters(colID, s.resolveSmartDates(colID, g, now), u))
+	}
+	groups = resolved
 	where := []string{"parent_id = ?", "trashed_at IS NULL"}
 	args := []any{colID}
 	// Other people's private rows stay out. The condition belongs in the SQL,
 	// not behind the LIMIT: filtering afterwards would falsify paging and the
 	// total count.
-	rule, ruleArgs := s.privateRowRule(u.ID, colID)
+	var uid string
+	if u != nil {
+		uid = u.ID
+	}
+	rule, ruleArgs := s.privateRowRule(uid, colID)
 	where = append(where, rule)
 	args = append(args, ruleArgs...)
 	// The flat list is a term of its own beside the OR of the groups. Copied
@@ -452,7 +666,13 @@ func (s *Server) handleCollectionRows(w http.ResponseWriter, r *http.Request) {
 		}
 		filters = append(filters, rowFilter{Prop: propID, Op: op, Value: value})
 	}
-	list, total, err := s.collectionRowsQuery(requestUser(r), colID, filters, parseFilterGroups(q["filter_group"]), q.Get("sort"), limit, offset)
+	// The viewer's day, so "today" means their today and not the server's.
+	// Misshapen values fall back to the server's day (see parseTodayParam).
+	var today time.Time
+	if day, ok := parseTodayParam(q.Get("today")); ok {
+		today = day
+	}
+	list, total, err := s.collectionRowsQuery(requestUser(r), colID, filters, parseFilterGroups(q["filter_group"]), q.Get("sort"), limit, offset, today)
 	if err != nil {
 		httpError(w, 500, err.Error())
 		return

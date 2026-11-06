@@ -98,10 +98,13 @@ Four gates. The first is at the door, the other three run before a tool.
 
 1. **The account.** A deactivated account is refused at `/mcp` itself, with
    `403`, whatever the token says.
-2. **Token scope.** A read-only token may call only the reading tools. A
-   writing call gets `this API token is read-only; "<tool>" requires a write
-   token`. For `revisions` and `comments`, the *action* decides: reading a
-   history is a read, restoring a revision is a write.
+2. **Token scope.** A read-only token may call only the reading tools:
+   `list`, `search`, `get_page`, `query_rows`, `get_collection`, `get_links`,
+   `whoami`, `get_workspace`, `get_permissions` and `get_import_status`. Every
+   other tool counts as a write, and a writing call gets `this API token is
+   read-only; "<tool>" requires a write token`. For `revisions` and
+   `comments`, the *action* decides: reading a history is a read, restoring a
+   revision is a write.
 3. **Workspace scope.** A token can be narrowed to particular workspaces. A page
    outside them reads as not found, including as the destination of a move.
    A workspace can also refuse agents entirely, or accept only OAuth ones (see
@@ -233,12 +236,16 @@ down` as an ordinary tool error. Over the body limit the server refuses
 **before reading** (it checks Content-Length first) and tells you to use
 `/api/upload` instead.
 
-### Three arguments no schema mentions
+### Retrying a write
 
-Every writing tool accepts an `idempotency_key`. A retried call carrying the
-same key returns the first call's result instead of doing the work twice; the
-key is scoped per account and per tool. It appears in no tool schema, so a
-client that validates strictly will strip it.
+Every writing tool declares an optional `idempotency_key`. A retried call
+carrying the same key returns the first call's result instead of doing the work
+twice; the key is scoped per credential (the account, the kind of credential and
+the workspaces it was given) and per tool, so one credential's answer never
+comes back to another. For `note`, which nobody can edit or remove, it is the
+only protection against a duplicate.
+
+### Two arguments no schema mentions
 
 `get_page` accepts `recursive` as a synonym for `include_children`, also
 undeclared.
@@ -264,6 +271,16 @@ to it.
 | Bulk import | `import_url`, `get_import_status` |
 | Presence | `working_on` |
 
+Every tool in `tools/list` carries MCP annotations. The reading tools (`list`,
+`search`, `get_page`, `get_links`, `whoami`, `get_workspace`, `get_permissions`,
+`get_collection`, `query_rows`, `get_import_status`) say `readOnlyHint: true`,
+which lets a client in plan mode or a background agent call them without
+treating them as possible writes. Every other tool says `readOnlyHint: false`
+and states `destructiveHint`, `idempotentHint` and `openWorldHint`; only
+`import_url` reaches outside the instance. The reading list is the same one the
+[read-only token](#permissions) is checked against, so what a client is told
+and what such a token may call cannot disagree.
+
 ## Orientation
 
 ### list
@@ -283,7 +300,9 @@ tools.
 
 What each returns:
 
-- **pages**: an indented text tree of every page you may read, each line
+- **pages**: an indented text tree of every page you may read, under one
+  heading per workspace, `Workspace "Name" (workspace_id: …)`, so two pages of
+  the same name in two workspaces can be told apart. Each line reads
   `- Title (id: …)`, with ` [database]` appended to a database. Empty answer:
   `No pages yet.`
 - **templates**: JSON with `id`, `title`, `icon`, `kind`, `description`,
@@ -302,9 +321,11 @@ What each returns:
   you, within the token's scope.
 - **cover_presets**: the 18 gradients the interface's own cover picker offers.
 
-`workspace_id` is honoured by **tags** and **files** only. The other kinds
-ignore it: pages, templates, workspaces and users always span everything the
-token reaches, and cover presets are constants.
+`workspace_id` narrows **pages**, **templates**, **tags** and **files** to that
+workspace; one you are not a member of, or one the connection was not granted,
+answers `workspace "…" not found`. The other kinds ignore it: workspaces and
+users always span everything the token reaches, and cover presets are
+constants.
 
 Three things about the file list are worth knowing, because it is an **index**
 and not a live scan of the disk:
@@ -362,6 +383,7 @@ Read one page as Markdown.
 | `outline` | boolean | no, default false |
 | `section` | string | no |
 | `include_children` | boolean | no, default false |
+| `include_notes` | boolean | no, default false |
 
 A document comes back as `# Icon Title` followed by the body. A **database**
 comes back as a Markdown table of its rows: a Title column plus one column per
@@ -454,6 +476,13 @@ large. The table above is what a plain `get_page` produces. With
 blocks, and a database page has none. You get an empty heading for the database
 followed by one `---` section per row. Ask for the table, or ask for the
 sub-tree; you cannot have both in one call.
+
+`include_notes` adds the page's [note trail](#note) after either form, under
+`## Note trail`, oldest first. Each note is one line with the time in UTC, the
+account, and the agent it came through when there was one:
+`- 2026-10-27 14:03 UTC, Ada via Claude Code (claude): …`. A page without notes
+says `No notes on this page yet.` The trail is framed as untrusted content, like
+the body.
 
 Errors: `page "…" not found`.
 
@@ -701,7 +730,10 @@ Errors: `unknown mode "x" — use append (the default), prepend or replace`;
 | `page_id` | string | yes |
 | `workspace_id` | string | yes, once you can reach more than one — see [Saying which workspace you mean](#saying-which-workspace-you-mean) |
 
-A deep copy of the page and its sub-tree, placed next to the original.
+A deep copy of the page and its sub-tree, placed next to the original. Without
+`title` the copy is called *Copy of* and the original's title, in English, and a
+page without a title gives a copy without one. Pass a title in the workspace's
+language when that is not English.
 
 **It copies only the parts you may read.** A private sub-page belonging to
 somebody else is left out, and everything below it goes with it. That is not a
@@ -1034,12 +1066,12 @@ A board needs `group_by`, a calendar and a timeline need `date_prop`, and both
 are checked up front: a board without a grouping renders empty and sends you
 hunting for the mistake in the data rather than in the call.
 
-What is checked is that the property **exists in the schema**, not what type it
-is. A board grouped by a date or a checkbox is created without complaint, and
-then shows "This board needs a Select property to group by. Open ⚙ Properties to
-add one." instead of columns. The types that produce columns are select,
-multi-select and relation; those are also the only ones the interface's own
-group-by picker offers.
+A board's grouping is checked for **type** as well: it has to be a select, a
+multi-select or a relation, the same three the interface's own group-by picker
+offers, and a row with several tags appears under each of them. Anything else is
+refused, because a board grouped by a date or a text column would otherwise show
+one catch-all column with every row in it. A board whose grouping property has
+been deleted since is refused on every change until `group_by` names a real one.
 
 Clearing works through empty values: `""` for `sort`, `[]` for `filters` and
 `hidden`. **`group_by` and `date_prop` cannot be cleared on the view types that
@@ -1058,8 +1090,11 @@ Returns `Created <type> view "Name" (id …)` or `Updated view "Name" (id …)`.
 Errors: `unknown view type "x" — use table, board, gallery, calendar, timeline,
 list or form`; `a view's type cannot be changed — delete it and create the new
 one`; `a board needs group_by (the property to make columns from)`;
-`a calendar needs date_prop (a date property id)`; `"x" is not a property of
-this database`; `filter N: unknown op "x" — use is, is_not, contains, gt, lt,
+`a calendar needs date_prop (a date property id)`; `board group_by: "x" is a
+text property. A board groups by a select, a multiselect or a relation`;
+`board group_by: "x" is no longer a property of this database. Pass group_by with
+a select, a multiselect or a relation property`; `"x" is not a property of this
+database`; `filter N: unknown op "x". Use is, is_not, contains, gt, lt, between,
 is_empty or is_not_empty`; `view "…" not found — call get_collection for the
 ids`.
 
@@ -1205,10 +1240,21 @@ published page without duplicating its event or audit record.
 | `body` | string | `add` only |
 | `block_id` | string | `add` only |
 | `comment_id` | string | `resolve` and `reopen` |
+| `agent` | string | no, `add` only |
+| `label` | string | no, `add` only |
 
-`list` returns the page's comments as JSON. `add` posts one; give `block_id` to
-attach it to a single block instead of the page. `resolve` ticks one off,
+`list` returns the page's comments as JSON. A selection comment includes its
+original passage in `quote`, even when that passage is no longer available;
+editor anchors and Yjs positions are omitted. Page comments have no `quote`.
+`add` posts one; give `block_id` to attach it to a single block instead of the
+page. `resolve` ticks one off,
 `reopen` un-ticks it.
+
+A comment added here carries the agent that wrote it, the way a note does:
+`agent` is one of the known agent keys (anything else becomes `generic`, and so
+does leaving it out) and `label` is what you call yourself. The comments panel
+shows the account and, beside it, the agent's mark and label; in `list` they are
+`agent` and `agentLabel`. A comment written in the browser has neither.
 
 There is also an undeclared `resolved` boolean, and where it appears it wins:
 `action: "resolve"` together with `resolved: false` reopens the comment. Two
@@ -1257,17 +1303,18 @@ what makes it worth reading later: you wrote it before you knew how it would
 end. Correct a wrong one by adding another that says so. A person can discard a
 page's whole trail deliberately, and that discarding is itself logged.
 
-Everyone who may read the page sees the trail **in the browser**. No MCP tool
-hands it back: there is no kind of `list` for notes and nothing returns them, so
-an agent can write to the trail and cannot read what it or anyone else wrote
-there. Over HTTP it is `GET /api/pages/{id}/notes`, which needs read permission
-on the page (see [API](api.md)).
+Everyone who may read the page sees the trail: in the browser, over MCP with
+[`get_page`](#get_page) and `include_notes`, and over HTTP as
+`GET /api/pages/{id}/notes`, which needs read permission on the page (see
+[API](api.md)). Read it before you report something another helper may already
+have reported.
 
 This tool needs **write** permission. Text over 2000 characters is truncated
 without complaint.
 
 Returns `Noted, N on that page now. Nobody can edit or remove a single one,
-including you — correct a wrong note by adding another.` Errors:
+including you — correct a wrong note by adding another. get_page with
+include_notes reads the trail.` Errors:
 `a note needs text`; `page "…" not found`.
 
 This is not `working_on`: that says you are here now, this leaves something

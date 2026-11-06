@@ -60,6 +60,7 @@ export function AdminSettingsModal({ onClose }: { onClose: () => void }) {
     pageNums: true, comments: false, links: true, landscape: false,
   });
   const [allowUserWs, setAllowUserWs] = useState(true);
+  const [createPersonalWs, setCreatePersonalWs] = useState(true);
   // Agent keys from listed addresses only (server/agent_addresses.go).
   const [agentAddr, setAgentAddr] = useState({ on: false, list: '', anthropic: '' });
   const [passSet, setPassSet] = useState(false);
@@ -108,6 +109,7 @@ export function AdminSettingsModal({ onClose }: { onClose: () => void }) {
           googleClientSecret: '',
           msClientId: v.msClientId,
           msClientSecret: '',
+          msTenant: v.msTenant ?? '',
         });
         setTrustProxy(v.trustProxy);
         setPdf({
@@ -116,6 +118,7 @@ export function AdminSettingsModal({ onClose }: { onClose: () => void }) {
           comments: v.pdfComments, links: v.pdfLinks, landscape: v.pdfLandscape,
         });
         setAllowUserWs(v.allowUserWorkspaces !== false);
+        setCreatePersonalWs(v.createPersonalWorkspaces !== false);
         setAgentAddr({ on: v.agentAddressesOn, list: v.agentAddresses, anthropic: v.anthropicAddresses });
         setHttpsEnabled(v.httpsEnabled);
         setOauthSet({ google: v.googleSecretSet, ms: v.msSecretSet });
@@ -229,6 +232,7 @@ export function AdminSettingsModal({ onClose }: { onClose: () => void }) {
         pdfLinks: pdf.links,
         pdfLandscape: pdf.landscape,
         allowUserWorkspaces: allowUserWs,
+        createPersonalWorkspaces: createPersonalWs,
         agentAddressesOn: agentAddr.on,
         agentAddresses: agentAddr.list,
         maxUploadMb: num('maxUploadMb', 1, 2048),
@@ -242,6 +246,7 @@ export function AdminSettingsModal({ onClose }: { onClose: () => void }) {
         googleClientSecret: s.googleClientSecret,
         msClientId: s.msClientId,
         msClientSecret: s.msClientSecret,
+        msTenant: s.msTenant,
       });
       toast(t('Settings saved'));
       onClose();
@@ -380,6 +385,20 @@ ingress:
                       )}
                     </p>
 
+                    <label className="check-label" style={{ marginTop: 10 }}>
+                      <input
+                        type="checkbox"
+                        checked={createPersonalWs}
+                        onChange={(e) => setCreatePersonalWs(e.target.checked)}
+                      />
+                      {t('Create personal workspace for new users')}
+                    </label>
+                    <p className="dialog-hint settings-hint">
+                      {t(
+                        'Off: new users join existing workspaces only. On (default): each new user gets their own personal workspace and becomes its admin.',
+                      )}
+                    </p>
+
                     <h3>{t('Sign in with Google / Microsoft (OAuth)')}</h3>
                     <p className="dialog-hint settings-hint">
                       {t(
@@ -438,6 +457,13 @@ ingress:
                       <input className="prop-input" placeholder="00000000-0000-…" value={s.msClientId} onChange={(e) => set('msClientId', e.target.value)} />
                       <label>{t('Client secret')}</label>
                       <input className="prop-input" type="password" placeholder={oauthSet.ms ? t('•••••• (stored)') : t('secret value')} value={s.msClientSecret} onChange={(e) => set('msClientSecret', e.target.value)} />
+                      <label>{t('Tenant (optional)')}</label>
+                      <input className="prop-input" placeholder="contoso.onmicrosoft.com" value={s.msTenant} onChange={(e) => set('msTenant', e.target.value)} />
+                      <p className="dialog-hint settings-hint">
+                        {t(
+                          'Needed when the app registration accepts accounts from your own organisation only (single tenant), and useful to keep accounts from other organisations out of the sign-in. Enter the directory (tenant) ID or a verified domain. Empty (default): any organisation and personal accounts.',
+                        )}
+                      </p>
                     </div>
 
                     <h3>{t('Agent keys')}</h3>

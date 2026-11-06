@@ -145,6 +145,7 @@ export const api = {
       publicBaseUrl: string;
       trustProxy: boolean;
       allowUserWorkspaces: boolean;
+      createPersonalWorkspaces: boolean;
       agentAddressesOn: boolean;
       agentAddresses: string;
       anthropicAddresses: string;
@@ -166,6 +167,7 @@ export const api = {
       googleSecretSet: boolean;
       msClientId: string;
       msSecretSet: boolean;
+      msTenant: string;
       mailProvider: string;
       mailAddress: string;
       mailFrom: string;
@@ -389,10 +391,12 @@ export const api = {
   // fromTemplate: instantiate a template (copy keeps the title).
   // asTemplate: save as template — the COPY becomes the template (snapshot),
   // the original stays a normal page.
-  duplicatePage: (id: string, fromTemplate = false, asTemplate = false) =>
+  // title: what to call the copy, in the reader's language (the server's own
+  // default is English).
+  duplicatePage: (id: string, fromTemplate = false, asTemplate = false, title = '') =>
     req<{ id: string }>(
       `/api/pages/${id}/duplicate${fromTemplate ? '?fromTemplate=1' : asTemplate ? '?asTemplate=1' : ''}`,
-      { method: 'POST' },
+      { method: 'POST', ...(title ? { body: JSON.stringify({ title }) } : {}) },
     ),
   importMarkdown: (parentId: string | null, title: string, markdown: string) =>
     req<{ id: string }>('/api/import', {
@@ -436,11 +440,15 @@ export const api = {
       offset?: number;
       filters?: { property: string; op?: string; value: string; values?: string[]; value2?: string }[];
       sort?: { property: string; dir: 'asc' | 'desc' } | null;
+      // The viewer's day as YYYY-MM-DD: relative date words ("today",
+      // "today-1M") resolve against it, not the server's day.
+      today?: string;
     } = {},
   ) => {
     const p = new URLSearchParams();
     if (opts.limit) p.set('limit', String(opts.limit));
     if (opts.offset) p.set('offset', String(opts.offset));
+    if (opts.today) p.set('today', opts.today);
     for (const f of opts.filters ?? []) {
       // A set of values and a range do not fit in a colon-separated string, so
       // anything beyond the simple case travels as JSON. The server reads both
@@ -520,10 +528,10 @@ export const api = {
   // handleCommentCounts).
   commentCounts: (workspaceId: string) =>
     req<Record<string, number>>(`/api/comment-counts?workspaceId=${encodeURIComponent(workspaceId)}`),
-  createComment: (pageId: string, body: string, blockId = '') =>
+  createComment: (pageId: string, body: string, blockId = '', anchor?: import('./types').CommentAnchor) =>
     req<{ id: string }>(`/api/pages/${pageId}/comments`, {
       method: 'POST',
-      body: JSON.stringify({ body, blockId }),
+      body: JSON.stringify({ body, blockId, anchor }),
     }),
   resolveComment: (id: string, resolved: boolean) =>
     req<{ ok: boolean }>(`/api/comments/${id}/resolve`, {

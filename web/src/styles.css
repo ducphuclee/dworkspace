@@ -289,7 +289,7 @@ button {
 }
 
 .tree-item:hover {
-  background-color: var(--hover); /* siehe .tree-item.active: keine Kurzschreibweise */
+  background-color: var(--hover); /* see .tree-item.active: no shorthand */
 }
 
 /* The active page carries colour rather than mere grey — it is findable at a
@@ -487,7 +487,7 @@ button {
   display: none;
 }
 
-/* ---- Page tags (Welle 25/28) ---- */
+/* ---- Page tags (W25, W28) ---- */
 .page-tags {
   display: flex;
   flex-wrap: wrap;
@@ -600,7 +600,7 @@ button {
   color: var(--text);
 }
 
-/* ---- Document tabs (Welle 26) ---- */
+/* ---- Document tabs (W26) ---- */
 .tab-bar {
   display: flex;
   align-items: stretch;
@@ -2917,6 +2917,8 @@ body:has(.icon-picker) .bn-side-menu {
 
 .collection-toolbar {
   display: flex;
+  flex-wrap: wrap;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -2930,6 +2932,7 @@ body:has(.icon-picker) .bn-side-menu {
 
 .view-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
 }
 
@@ -2953,7 +2956,13 @@ body:has(.icon-picker) .bn-side-menu {
 
 .collection-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  /* When the toolbar wraps, the view's controls keep to the right, where
+     they are on one row and where the wiki says they are, and so does a New
+     that wraps on its own. */
+  margin-left: auto;
+  justify-content: flex-end;
 }
 
 .btn-sm {
@@ -2992,11 +3001,9 @@ body:has(.icon-picker) .bn-side-menu {
   align-items: stretch;
   overflow-x: auto;
   flex: 1 1 auto;
-  /* At least almost the window height: on small monitors the page header
-       otherwise left the board nothing but a narrow strip, and the columns were
-       too short. If the board is taller than the space, .page-body scrolls the
-       header away — as in Trello, where the columns fill the window. */
-  min-height: max(320px, calc(100dvh - var(--topbar-h) - 108px));
+  /* Fill the remaining space, keeping the horizontal scrollbar in view.
+     A tall page header may still scroll rather than crush the columns. */
+  min-height: 320px;
   overscroll-behavior-x: contain;
 }
 /* A board embedded in a document (Notion style) stands in the MIDDLE of the
@@ -3063,7 +3070,7 @@ body:has(.icon-picker) .bn-side-menu {
   cursor: grabbing !important;
 }
 
-/* Die schwebende Karte folgt dem Zeiger. */
+/* The floating card follows the pointer. */
 .board-drag-ghost {
   position: fixed;
   z-index: 400;
@@ -3082,8 +3089,8 @@ body:has(.icon-picker) .bn-side-menu {
   transform: rotate(2deg);
 }
 
-/* Karten laden zum Ziehen ein. */
-.board-card { touch-action: pan-y; } /* vertikal scrollen bleibt, horizontal = ziehen */
+/* Cards invite dragging: vertical swipes still scroll, horizontal ones drag. */
+.board-card { touch-action: pan-y; }
 
 .board-col-head {
   display: flex;
@@ -3267,6 +3274,7 @@ body:has(.icon-picker) .bn-side-menu {
   font-size: 12.5px;
   color: var(--muted);
   line-height: 1.45;
+  white-space: pre-line;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
@@ -3716,6 +3724,7 @@ body.is-col-resizing {
 .prop-text-chip {
   font-size: 12px;
   color: var(--muted);
+  white-space: pre-line;
 }
 
 .prop-select,
@@ -3747,6 +3756,12 @@ body.is-col-resizing {
   display: inline-block;
   min-width: 40px;
   min-height: 18px;
+}
+.prop-textarea {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  line-height: 1.45;
 }
 
 .prop-empty {
@@ -4300,7 +4315,7 @@ body.is-col-resizing {
 
 /* Print: drop the app chrome, show the page content full width. */
 
-/* ---- Print / PDF: a clean typeset document, no app chrome (Welle 27) ---- */
+/* ---- Print / PDF: a clean typeset document, no app chrome (W27) ---- */
 @page {
   margin: 18mm 16mm;
 }
@@ -5023,6 +5038,8 @@ body.is-col-resizing {
   border-radius: 8px;
   vertical-align: middle;
   font-weight: 500;
+  /* "read-write" is one label; in a narrow row it broke at the hyphen. */
+  white-space: nowrap;
 }
 
 .token-scope.read {
@@ -5595,6 +5612,59 @@ body.is-col-resizing {
   border: 1px solid var(--border);
 }
 
+.fs-filter-value .fs-person-value {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.fs-person-btn {
+  width: 100%;
+  min-height: 28px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 3px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fs-person-btn:hover {
+  background: var(--hover);
+}
+
+.fs-person-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.menu.relation-menu.fs-person-menu {
+  position: relative;
+  top: 4px;
+  left: 0;
+  right: auto;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  z-index: 50;
+}
+
+.fs-person-menu .relation-options {
+  max-height: 200px;
+}
+
+.fs-person-mename {
+  opacity: 0.65;
+  font-size: 12px;
+}
+
 /* The tick list. Several values are ONE condition now, so "not A and not H" is
    one filter with two boxes ticked rather than two filters that only happen to
    be about the same column. */
@@ -5642,6 +5712,37 @@ body.is-col-resizing {
 .fs-range-sep {
   color: var(--muted);
   flex: none;
+}
+
+/* One date bound of a filter: an Exact/Relative toggle above a picker, or
+   above a preset plus a field for a hand-typed word like today-1M. */
+.fs-date {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fs-seg {
+  display: flex;
+  gap: 4px;
+}
+
+.fs-seg button {
+  flex: 1;
+  font-size: 12px;
+  padding: 3px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.fs-seg button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* Says why the table has not changed. An unfinished condition does nothing on
@@ -5900,6 +6001,12 @@ body.is-col-resizing {
   top: 34px;
   right: auto;
   min-width: 200px;
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+}
+
+.ws-menu > * {
+  flex-shrink: 0;
 }
 
 .ws-menu button {
@@ -6075,14 +6182,17 @@ body.is-col-resizing {
 
 /* ---------- Scrollbars ---------- */
 
-/* Hidden entirely — scrolling still works via wheel, trackpad, touch and
-   keyboard; the bars themselves are just noise. Both mechanisms are needed:
-   `scrollbar-width` (the standard property) for Firefox AND Chrome 121+,
-   `::-webkit-` for Safari/older WebKit. Never set `scrollbar-width` per
-   element to something visible again: the moment the standard property is
-   set (it used to be `thin` on .board-cards), Chrome ignores EVERY
-   ::-webkit rule on that element and paints its default bars — that is
-   exactly how the board columns got white scrollbars in dark mode. */
+/* Hidden almost everywhere: scrolling still works via wheel, trackpad, touch
+   and keyboard, and the bars themselves are just noise. Both mechanisms are
+   needed: `scrollbar-width` (the standard property) for Firefox AND Chrome
+   121+, `::-webkit-` for Safari/older WebKit.
+
+   Per element, `scrollbar-width` may only ever be set back to `auto`, as the
+   board does below. That is its initial value, so Chrome keeps honouring the
+   ::-webkit rules. Any other value makes Chrome ignore EVERY ::-webkit rule on
+   that element and paint its default bars: `thin` on .board-cards is exactly
+   how the board columns once got white scrollbars in dark mode. The same goes
+   for `scrollbar-color`, so it is not set anywhere. */
 * {
   scrollbar-width: none;
 }
@@ -6093,7 +6203,37 @@ body.is-col-resizing {
   display: none;
 }
 
-/* ---- Named tag colour palette (Welle 28), Notion-style ---- */
+/* The one exception: a wide board hides the columns past its right edge, and
+   with a mouse and no trackpad its bar is the only way to reach them (#98).
+   Not on touch, where a swipe already does. Inset from the panel's rounded
+   corners, and quiet until it is pointed at. */
+@media (hover: hover) {
+  .board {
+    scrollbar-width: auto;
+  }
+
+  .board::-webkit-scrollbar {
+    display: block;
+    height: 10px;
+  }
+
+  .board::-webkit-scrollbar-track {
+    background: transparent;
+    margin: 0 12px;
+  }
+
+  .board::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--fg) 20%, transparent) padding-box;
+    border: 2px solid transparent;
+    border-radius: 6px;
+  }
+
+  .board::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--fg) 36%, transparent);
+  }
+}
+
+/* ---- Named tag colour palette (W28), Notion-style ---- */
 .tag-gray   { background: hsl(220 14% 90%); color: hsl(220 10% 34%); }
 .tag-brown  { background: hsl(28 30% 87%);  color: hsl(25 40% 34%); }
 .tag-orange { background: hsl(32 85% 90%);  color: hsl(28 70% 36%); }
@@ -6141,7 +6281,7 @@ body.is-col-resizing {
 .db-row-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
 .db-row-tags .row-tag { font-size: 11px; border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
 
-/* ---- Page description (Welle 27) ---- */
+/* ---- Page description (W27) ---- */
 .page-description {
   margin: 0 0 8px;
   font-size: 15px;
@@ -6203,7 +6343,9 @@ body.is-col-resizing {
 .row-prop-value .prop-text {
   display: inline-block;
   max-width: 100%;
-  white-space: normal;
+  /* The line breaks a value holds are part of it (#108). The table keeps one
+     line per row; here and on cards they show. */
+  white-space: pre-wrap;
   font-size: 14px;
 }
 .row-prop-value .prop-date {
@@ -6299,7 +6441,7 @@ button.entity-profile-row:hover {
 .ws-img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; flex: none; vertical-align: -4px; }
 .ws-emoji { font-size: 15px; line-height: 1; }
 
-/* Workspace switcher avatar + menu items (Welle 27) */
+/* Workspace switcher avatar + menu items (W27) */
 .ws-caret { margin-left: auto; color: var(--muted); flex: none; }
 .ws-letter {
   width: 18px; height: 18px; border-radius: 5px; flex: none;
@@ -6320,7 +6462,7 @@ button.entity-profile-row:hover {
 .ws-menu .menu-item { display: flex; align-items: center; gap: 8px; }
 .ws-menu .menu-item svg { flex: none; color: var(--muted); }
 
-/* ---- Select / Multiselect cell editor (Welle 29) ---- */
+/* ---- Select / Multiselect cell editor (W29) ---- */
 .select-cell { display: inline-block; max-width: 100%; }
 .select-cell-value {
   display: inline-flex;
@@ -6403,7 +6545,7 @@ button.entity-profile-row:hover {
 .select-empty { padding: 8px; font-size: 12.5px; color: var(--muted); }
 .tag-color-opt.danger { color: var(--danger); }
 
-/* ---- Tags + editable select props on Board / Gallery / Calendar cards (Welle 30) ---- */
+/* ---- Tags + editable select props on Board / Gallery / Calendar cards (W30) ---- */
 .card-tags { margin: 4px 0 2px; }
 .card-prop-edit { display: block; }
 .card-prop-edit .select-cell { width: 100%; }
@@ -6411,7 +6553,7 @@ button.entity-profile-row:hover {
 .cal-event-tags { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-left: 4px; }
 .cal-event-tags .row-tag { font-size: 10px; padding: 0 5px; }
 
-/* ---- Sidebar cleanup (Welle 31) ---- */
+/* ---- Sidebar cleanup (W31) ---- */
 .sidebar-footer-row {
   display: flex;
   align-items: center;
@@ -6665,7 +6807,7 @@ button.entity-profile-row:hover {
 
 /* Tag chips deliberately WITHOUT a shadow — the colour is enough (user feedback, W43). */
 
-/* ---- Karten: Hover mit Lift + farbigem Schein ---- */
+/* ---- Cards: a lift and a coloured glow on hover ---- */
 
 .gallery-card {
   transition: box-shadow 0.18s ease, transform 0.15s ease, border-color 0.15s ease;
@@ -6688,7 +6830,7 @@ button.entity-profile-row:hover {
   box-shadow: 0 4px 14px rgba(var(--accent-rgb), 0.12);
 }
 
-/* ---- Sidebar: Anlege-Buttons leuchten beim Hover ---- */
+/* ---- Sidebar: the create buttons light up on hover ---- */
 
 .new-page {
   border-radius: 8px;
@@ -6710,7 +6852,7 @@ button.entity-profile-row:hover {
     0 4px 24px rgba(var(--accent-rgb), 0.1);
 }
 
-/* ---- Workspace-Knopf: Regenbogen-Ring beim Hover (Taskade-Badge) ---- */
+/* ---- Workspace button: a rainbow ring on hover (Taskade badge) ---- */
 
 .ws-btn {
   position: relative;
@@ -6725,7 +6867,7 @@ button.entity-profile-row:hover {
     0 2px 12px rgba(var(--glow-pink), 0.12);
 }
 
-/* ---- Suchfeld: leuchtet beim Fokus/Hover dezent ---- */
+/* ---- Search field: a subtle glow on focus and hover ---- */
 
 .sidebar-search {
   transition: box-shadow 0.18s ease, border-color 0.15s ease;
@@ -7030,7 +7172,7 @@ button.entity-profile-row:hover {
   box-shadow: 0 2px 10px rgba(var(--accent-rgb), 0.1);
 }
 
-/* ---- Dialoge: neutral-elegant (kein Rainbow) ---- */
+/* ---- Dialogs: neutral and quiet (no rainbow) ---- */
 
 .dialog {
   position: relative;
@@ -7178,7 +7320,7 @@ a.btn {
   color: var(--fg);
 }
 
-/* ---- W43: Anlege-Zeile unter dem Titel (Emoji / Cover / Beschreibung) ---- */
+/* ---- W43: the add row under the title (emoji / cover / description) ---- */
 
 .head-adders {
   position: relative;
@@ -8803,7 +8945,7 @@ a,
   margin: 12px 0;
 }
 
-/* ---------- Kanban: Dichte und Lesbarkeit (Trello-Vorbild) ---------- */
+/* ---------- Kanban: density and legibility (after Trello) ---------- */
 
 /* Empty select fields disappear and come back on hover. Without that, a row of
    placeholders sits under every title. On touch there is no hover — there you
@@ -8835,7 +8977,7 @@ a,
 :root[data-theme='light'] .prop-date.is-overdue { color: #c2410c; }
 :root[data-theme='light'] .prop-date.is-soon { color: #a16207; }
 
-/* URL als kompakter Verweis statt als volle Zeile Rohtext. */
+/* A URL as a compact link instead of a full line of raw text. */
 .prop-url-chip {
   display: inline-flex;
   align-items: center;
@@ -9027,6 +9169,18 @@ a,
 }
 .cp-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .cp-author { font-weight: 600; font-size: 13px; }
+.cp-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cp-agent::before {
+  content: '·';
+  margin-right: 1px;
+}
 .cp-time { font-size: 11.5px; color: var(--muted); margin-left: auto; }
 .cp-body {
   font-size: 13.5px;
@@ -9315,7 +9469,7 @@ a,
   border-color: var(--fg);
 }
 
-/* ---------- W97: Profil-2FA-Zeile, Passwort-Fehler, Nutzerverwaltung ---------- */
+/* ---------- W97: profile 2FA row, password errors, user management ---------- */
 
 .profile-2fa-row {
   display: flex;
@@ -9481,7 +9635,7 @@ a,
 }
 .ws-access-name { font-weight: 600; font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Rollenauswahl als Segment-Schalter — ein Klick setzt die Rolle. */
+/* The role picker as a segmented switch: one click sets the role. */
 .ws-role-seg {
   display: inline-flex;
   border: 1px solid var(--border);
@@ -10422,6 +10576,22 @@ body:has(.confirm-dialog) .dialog:not(.confirm-dialog) {
 .token-origin {
   font-variant-numeric: tabular-nums;
   font-family: var(--mono, ui-monospace, monospace);
+}
+
+/* A signed-in connection has more to say than a token (since when, and from
+   where), so its details get a line of their own under the name. Beside it,
+   as a token's do, they squeezed the name into a narrow column. */
+.grant-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.grant-row-meta {
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 /* --- the consent screen -------------------------------------------------------
@@ -12696,6 +12866,13 @@ body:has(.live-down) .update-banner {
   white-space: nowrap;
 }
 
+/* Compact clipboard action inside the public-link field. */
+.share-link-row { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.share-link-row .share-input { flex: 1; min-width: 0; border: 0; margin: 0; background: transparent; }
+.share-copy { flex: 0 0 32px; margin-right: 3px; }
+.share-copy:disabled { opacity: .4; }
+
+.share-copy-status { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* A URL cell edits in place; opening the destination is a separate target. */
 .prop-url-value { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .prop-url-edit { flex: 1; min-width: 0; border: 0; background: transparent; padding: 3px 0; text-align: left; cursor: text; font: inherit; }
@@ -12703,3 +12880,32 @@ body:has(.live-down) .update-banner {
 .prop-url-open { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; height: 24px; color: var(--muted); border-radius: 4px; }
 .prop-url-open:hover { color: var(--accent); background: var(--hover); }
 .prop-url-value :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Inline comments use the same quiet accent as the rest of the editor. */
+.salt-comment-highlight {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  box-shadow: inset 0 -2px var(--accent);
+  cursor: pointer;
+}
+.cp-item.is-active { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 3px; }
+.cp-quote, .cp-pending {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0;
+  padding: 7px 9px;
+  border: 0;
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--fg);
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.cp-quote { cursor: pointer; }
+.cp-quote:disabled { cursor: default; border-color: var(--muted); }
+.cp-quote small { display: block; color: var(--muted); margin-top: 4px; }
+.cp-pending { display: flex; gap: 8px; justify-content: space-between; max-height: 100px; overflow: auto; }
+.cp-pending button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 18px; align-self: start; }

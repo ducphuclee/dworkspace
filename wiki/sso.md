@@ -44,6 +44,7 @@ holds two cards:
 | Google | **Client secret** | the secret created for that client |
 | Microsoft | **Client ID (application ID)** | the application (client) ID of the app registration, a UUID |
 | Microsoft | **Client secret** | the secret **value**, not its id |
+| Microsoft | **Tenant (optional)** | empty, or your organisation's directory (tenant) ID or a domain it has verified. See [One organisation only](#one-organisation-only) |
 
 Press **Save**. A toast says *Settings saved* and the dialog closes.
 
@@ -336,6 +337,7 @@ out of the address bar, so a reload does not show it again.
 | *The provider did not supply an email address.* | no address in the token and none from the provider's userinfo endpoint |
 | *This Google address is not verified.* | Google only, and Google's own verdict on the address |
 | *This address belongs to an account that has not confirmed it. Please sign in with a password or contact your administrator.* | an account holds this address but it is not confirmed, **or the account is deactivated** |
+| *This Microsoft account belongs to a different organisation than the one this instance is set up for.* | a directory ID is set under **Tenant (optional)** and the token names another directory, or none. Microsoft's own page already turns such accounts away, so this is salt.md catching an answer that should not have come |
 | *This address cannot create an account here.* | no account, and either the registration policy refuses or the account could not be written. The reason is in the brackets: *…registration here is by invitation* and *…may not register here* are the policy, *the account could not be created* is a database problem for the server log |
 | *The session could not be created.* | the sign-in worked and writing the session did not: a database problem, one for the server log |
 

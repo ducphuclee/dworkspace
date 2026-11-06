@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Database-oriented MCP tools (Welle 9): they let an agent actually operate a
@@ -29,8 +30,9 @@ func (s *Server) mcpGetSchema(pageID string) (string, error) {
 
 // mcpQueryRows filters/sorts/paginates a database's rows server-side and returns
 // compact JSON including computed rollup/formula values. flat and groups
-// combine as in collectionRowsQuery: "this AND (that OR those)".
-func (s *Server) mcpQueryRows(u *user, pageID string, flat []rowFilter, groups [][]rowFilter, sort string, limit, offset int) (string, error) {
+// combine as in collectionRowsQuery: "this AND (that OR those)". today is the
+// viewer's day for relative date words; zero falls back to the server's day.
+func (s *Server) mcpQueryRows(u *user, pageID string, flat []rowFilter, groups [][]rowFilter, sort string, limit, offset int, today time.Time) (string, error) {
 	var isCollection int
 	if s.db.QueryRow(`SELECT COUNT(*) FROM collections WHERE page_id = ?`, pageID).Scan(&isCollection); isCollection == 0 {
 		return "", fmt.Errorf("page %q is not a database", pageID)
@@ -41,12 +43,15 @@ func (s *Server) mcpQueryRows(u *user, pageID string, flat []rowFilter, groups [
 	if offset < 0 {
 		offset = 0
 	}
+	if err := s.checkDayValues(pageID, append([][]rowFilter{flat}, groups...)...); err != nil {
+		return "", err
+	}
 	// Filter values may arrive as an option NAME as well (see set_properties).
 	resolved := make([][]rowFilter, len(groups))
 	for i, g := range groups {
 		resolved[i] = s.resolveFilterValues(pageID, g)
 	}
-	rows, total, err := s.collectionRowsQuery(u, pageID, s.resolveFilterValues(pageID, flat), resolved, sort, limit, offset)
+	rows, total, err := s.collectionRowsQuery(u, pageID, s.resolveFilterValues(pageID, flat), resolved, sort, limit, offset, today)
 	if err != nil {
 		return "", err
 	}
@@ -138,6 +143,60 @@ func (s *Server) mcpSetProperties(pageID string, properties json.RawMessage, act
 	return fmt.Sprintf("Set %d propert%s on row %s", len(changed), plural(len(changed), "y", "ies"), pageID), nil
 }
 
+// reconcileDefaultViews points the default views at a schema they can actually
+// use. They name the DEFAULT schema's grouping ("status"), and a database made
+// with a schema of the caller's own need not contain any such property — the
+// board then groups by a property that is not there, which renders empty, and a
+// collection that is broken the moment it is created is worse than one with no
+// board in it. The first property a board can group by takes the place; with
+// none of them, the board view goes and the table stays.
+func reconcileDefaultViews(schemaStr string) string {
+	var schema, views []map[string]any
+	if err := json.Unmarshal([]byte(schemaStr), &schema); err != nil {
+		return defaultViews
+	}
+	if err := json.Unmarshal([]byte(defaultViews), &views); err != nil {
+		return defaultViews
+	}
+	groupable := false
+	usable := map[string]bool{}
+	first := ""
+	for _, p := range schema {
+		id, _ := p["id"].(string)
+		if id == "" {
+			continue
+		}
+		switch t, _ := p["type"].(string); t {
+		case "select", "multiselect", "relation":
+			usable[id] = true
+			groupable = true
+			if first == "" {
+				first = id
+			}
+		}
+	}
+	out := make([]map[string]any, 0, len(views))
+	for _, v := range views {
+		if t, _ := v["type"].(string); t == "board" {
+			g, _ := v["groupBy"].(string)
+			if usable[g] {
+				out = append(out, v)
+				continue
+			}
+			if !groupable {
+				continue
+			}
+			v["groupBy"] = first
+		}
+		out = append(out, v)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return defaultViews
+	}
+	return string(b)
+}
+
 // mcpCreateDatabase creates a collection page with the given (or default) schema.
 func (s *Server) mcpCreateDatabase(u *user, title, parentID, wsID string, schema json.RawMessage) (string, error) {
 	userID := u.ID
@@ -204,7 +263,7 @@ func (s *Server) mcpCreateDatabase(u *user, title, parentID, wsID string, schema
 		id, parent, title, pos, ts, ts, workspaceID, userID); err != nil {
 		return "", err
 	}
-	if _, err := s.db.Exec(`INSERT INTO collections (page_id, schema, views) VALUES (?, ?, ?)`, id, schemaStr, defaultViews); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO collections (page_id, schema, views) VALUES (?, ?, ?)`, id, schemaStr, reconcileDefaultViews(schemaStr)); err != nil {
 		return "", err
 	}
 	s.reindexPage(id)

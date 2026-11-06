@@ -165,7 +165,7 @@ func TestMCPCommentMentionCreatesNotice(t *testing.T) {
 	page := s.makePage(t, ws, author, "", "Doc", `{}`)
 
 	u := s.userByID(author)
-	if _, err := s.mcpComments(u, page, "add", "via MCP: "+mentionToken("Target", target), "", "", nil); err != nil {
+	if _, err := s.mcpComments(u, page, "add", "via MCP: "+mentionToken("Target", target), "", "", "", "", nil); err != nil {
 		t.Fatalf("mcpComments add: %v", err)
 	}
 	if notices := fetchNotices(t, s, targetCookie); len(notices) != 1 {

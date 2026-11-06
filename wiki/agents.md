@@ -63,9 +63,9 @@ the network still works for an agent outside it.
 | --- | --- | --- |
 | The address | `https://dworkspace.example.com/mcp` | `https://dworkspace.example.com/mcp/<token>` |
 | What is secret | Nothing in the address | The address itself |
-| Who decides the reach | The client asks for read, or for read and write. You decide, on a consent screen, which workspaces it gets, and whether it gets anything at all. | Whoever creates the token, in advance: the scope and the workspaces both |
+| Who decides the reach | The client asks for read, or for read and write. You decide, on a consent screen, which of the two it gets, which workspaces, and whether it gets anything at all. | Whoever creates the token, in advance: the scope and the workspaces both |
 | Lifetime | An access token expires after an hour and is renewed in the background | Until it is revoked |
-| Ends by | Revoking the grant (see below, this one is unfinished) | **Revoke**, in the **API tokens** dialog |
+| Ends by | **End connection**, under **Signed-in connections** in the **API tokens** dialog | **Revoke**, in the **API tokens** dialog |
 
 Sign-in is offered first because nothing secret ends up in a configuration file
 or in the logs of every proxy along the way. A client that cannot sign in will
@@ -83,10 +83,11 @@ The consent screen shows the instance name and host at the top, then:
   was chosen by whoever set up the connection*: anyone can register a client
   under any name, so the screen presents the name as a claim rather than as an
   identity.
-- **It will be allowed to**: *read pages*, or *read and change pages*. This half
-  is shown, not chosen. The client asked for it in the request that sent you
-  here, and there is no control to narrow it: your decision is whether to
-  approve what was asked.
+- **It will be allowed to**: *read pages*, or *read and change pages*. What the
+  client asked for is selected to begin with, and you can switch it either way.
+  Many clients ask for nothing in particular, Claude Code's
+  `claude mcp add --transport http` among them, and then *read pages* is
+  selected: pick *read and change pages* if the agent should write.
 - **Where**: **Every workspace, including ones added later**, or **Only the ones
   I pick**. Nothing is ticked to begin with, and **Allow** stays dead until you
   pick something. The difference is not convenience: a list of workspaces is a
@@ -97,15 +98,15 @@ The consent screen shows the instance name and host at the top, then:
 The connection then stays connected. Only the short-lived access token rotates,
 invisibly; nobody signs in again every hour.
 
-**Ending one is the unfinished corner of this.** The consent screen says the
-connection can be ended at any time in your account settings, and that screen
-does not exist yet. The server half does (grants can be listed and revoked at
-`/api/oauth/grants`), but nothing in the interface calls it. Until something
-does, a signed-in connection ends when the client revokes it from its own side,
-or when the account behind it is deactivated or deleted: a deactivated account is
-turned away at the MCP endpoint whatever it is carrying. If a connection has to
-stop today and the client will not do it, deactivating the account is the lever
-that works. See [Administration](administration.md).
+**Ending one.** The consent screen closes by saying where: *your name at the
+bottom of the sidebar → API tokens → Signed-in connections*. Every connection on
+your account is listed there with the client's name, **read-only** or
+**read-write**, its workspaces, since when it has been connected, when it was
+last used and from which address. The ✕ on its row (**End connection**) asks
+first, then ends it at once, together with every access token minted from it; to
+come back, the agent has to ask for your approval again. The client can also end
+a connection from its own side, and a deactivated account is turned away at the
+MCP endpoint whatever it is carrying. See [Agent access](agent-access.md#ending-access).
 
 ### A token in the address
 
@@ -135,6 +136,12 @@ chip, its workspaces (or *all workspaces*), when it was last used or *never
 used*, the address it was last used from, and a **Revoke** button. The address is
 worth a glance now and then: a token that travels in a URL cannot be kept secret,
 so noticing an origin nobody recognises is the defence.
+
+Below the tokens, under **Signed-in connections**, the same dialog lists the
+agents that signed in instead, in the same shape plus *connected since* the day
+they were allowed, each with **End connection** (the ✕) in place of **Revoke**.
+A signed-in agent never appears among the tokens, and a token never appears
+here.
 
 Guessing at tokens is throttled per calling address, and only failures count
 towards the budget. An agent making hundreds of calls a minute with a good token
@@ -220,8 +227,8 @@ because renaming a tool breaks every agent configuration in existence.
 | Tool | For |
 | --- | --- |
 | `search` | Full text across everything the caller may read: titles, content, indexed PDFs. Returns matching passages with their heading path. |
-| `list` | What is there of a kind: pages, templates, tags, workspaces, files, users, cover presets. For files, `under: <page id>` narrows it to one page and its sub-pages. |
-| `get_page` | One page as Markdown; `include_children` returns the whole sub-tree in one answer. |
+| `list` | What is there of a kind: pages, templates, tags, workspaces, files, users, cover presets. `workspace_id` narrows pages, templates, tags and files to one workspace; for files, `under: <page id>` narrows it to one page and its sub-pages. |
+| `get_page` | One page as Markdown; `include_children` returns the whole sub-tree in one answer, `include_notes` adds the page's note trail. |
 | `get_collection` | A database's property schema and its views, with ids. |
 | `query_rows` | Rows with server-side filter, sort and paging, including computed rollups and formulas. `filter_groups` adds OR: every condition in `filter` holds, plus one of the groups. |
 | `get_links` | What points at one page, or the whole graph. |
@@ -321,7 +328,7 @@ names using another array from the same response, and a limit, which is how you
 do a trial run of ten records before importing four thousand. See
 [Import and export](import-export.md).
 
-**Every writing tool accepts an idempotency key.** Send the same
+**Every writing tool declares an idempotency key.** Send the same
 `idempotency_key` again on a retry and the first result comes back instead of a
 second page, a second row or a second note. It is the single thing that makes an
 interrupted agent run safe to repeat, and it is worth setting on anything that

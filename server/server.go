@@ -19,6 +19,7 @@ import (
 )
 
 type Server struct {
+	publicCSS string
 	db  *sql.DB
 	mux *http.ServeMux
 	// mux wrapped in the middleware every request passes through, built once
@@ -47,6 +48,8 @@ type Server struct {
 	tokenRate        *rateLimiter
 	formRate         *rateLimiter
 	sharePwRate      *rateLimiter
+	renewMu          sync.Mutex
+	renewals         map[string]oauthRenewal
 	stopCleanup      chan struct{}
 	// webhookTransport overrides how webhook deliveries reach the network. Nil
 	// in every real build; set only by tests, whose receiver lives on an address
@@ -88,6 +91,10 @@ func New(dataDir string, dist fs.FS) (*Server, error) {
 	// data URI. A data URI rather than a link, because some MCP clients will
 	// not fetch foreign images (strict CSP) — a link would be silently empty
 	// there.
+	cssHref := ""
+	if index, err := fs.ReadFile(dist, "index.html"); err == nil {
+		cssHref = publicCSSHref(index)
+	}
 	iconURI := ""
 	// The Lucide set, generated at build time (web/scripts/build-lucide.mjs).
 	// Read once, like the favicon below: the print view is built on the server
@@ -105,6 +112,7 @@ func New(dataDir string, dist fs.FS) (*Server, error) {
 	}
 
 	s := &Server{
+		publicCSS: cssHref,
 		mcpIcon:   iconURI,
 		lucide:    lucideSet,
 		ingest:    newIngestRegistry(),
@@ -122,6 +130,7 @@ func New(dataDir string, dist fs.FS) (*Server, error) {
 		// Passwords on shared pages, per link and address. A share password was
 		// checked as fast as anybody could send guesses.
 		sharePwRate: newRateLimiter(10, 5),
+		renewals:    map[string]oauthRenewal{},
 		stopCleanup: make(chan struct{}),
 	}
 	if err := s.seed(); err != nil {
@@ -208,7 +217,11 @@ func New(dataDir string, dist fs.FS) (*Server, error) {
 	m.HandleFunc("POST /api/invites", s.auth(s.sessionOnly(s.handleCreateInvite)))
 	m.HandleFunc("GET /api/invites/{token}", s.handleInviteInfo)
 	m.HandleFunc("POST /api/invites/{token}/accept", s.handleAcceptInvite)
-	m.HandleFunc("GET /api/ics", s.auth(s.handleICSInfo))
+	// The calendar key is a credential of its own: /ics/<key> answers without a
+	// sign-in, for every workspace of the account. Handing it to a token let a
+	// token narrowed to one workspace (or kept out by a workspace's rule) read
+	// the dated rows of all of them, and rotating it is a GET.
+	m.HandleFunc("GET /api/ics", s.auth(s.sessionOnly(s.handleICSInfo)))
 	m.HandleFunc("GET /ics/{token}", s.handleICSFeed)
 	m.HandleFunc("GET /api/2fa", s.auth(s.sessionOnly(s.handle2FAStatus)))
 	m.HandleFunc("POST /api/2fa/setup", s.auth(s.sessionOnly(s.handle2FASetup)))
@@ -303,10 +316,13 @@ func New(dataDir string, dist fs.FS) (*Server, error) {
 	m.HandleFunc("GET /api/library", s.auth(s.handleLibrary))
 	m.HandleFunc("POST /api/library/{id}", s.auth(s.handleUseBlueprint))
 	// Break-glass: only the owner may request it; the people responsible for
-	// the workspace concerned may view and end it too.
+	// the workspace concerned may view and end it too. All three in a browser
+	// session: emergency access stays with a person at a keyboard (see
+	// sessionOnly), and the two routes below took any token and asked nothing
+	// about it, so an agent read the reasons and ended grants anywhere.
 	m.HandleFunc("POST /api/workspaces/{id}/break-glass", s.ownerOnly(s.handleBreakGlass))
-	m.HandleFunc("GET /api/workspaces/{id}/break-glass", s.auth(s.handleListBreakGlass))
-	m.HandleFunc("DELETE /api/workspaces/{id}/break-glass/{grantId}", s.auth(s.handleRevokeBreakGlass))
+	m.HandleFunc("GET /api/workspaces/{id}/break-glass", s.auth(s.sessionOnly(s.handleListBreakGlass)))
+	m.HandleFunc("DELETE /api/workspaces/{id}/break-glass/{grantId}", s.auth(s.sessionOnly(s.handleRevokeBreakGlass)))
 	m.HandleFunc("PATCH /api/workspaces/{id}", s.auth(s.handleUpdateWorkspace))
 	// Rules are what agents are told to follow, so no API token may write them
 	// (sessionOnly) — see handleWorkspaceRules. Agents may PROPOSE rules over
@@ -328,6 +344,7 @@ func New(dataDir string, dist fs.FS) (*Server, error) {
 	m.HandleFunc("GET /api/public/form/{token}", s.handlePublicFormConfig)
 	m.HandleFunc("POST /api/public/form/{token}/submit", s.handlePublicFormSubmit)
 	m.HandleFunc("GET /api/public/{token}", s.handlePublicPage)
+	m.HandleFunc("GET /public/{token}/files/{name}", s.handlePublicFile)
 	m.HandleFunc("GET /public/{token}", s.handlePublicView)
 	m.HandleFunc("POST /public/{token}", s.handlePublicView)
 

@@ -39,17 +39,6 @@ import (
 // tokenizer line or the column layout changes.
 const ftsVersion = "4"
 
-// foldQuery folds a search term exactly the way the index does.
-//
-// Necessary because FTS5 applies the tokenizer to the STORED text, not to the
-// MATCH pattern. Without this line somebody searches for "Verträge" while the
-// index holds "vertrage" — and finds nothing.
-//
-// What `remove_diacritics 2` ACTUALLY does was checked against the index
-// rather than assumed: ä→a, ü→u, é→e. The ß STAYS — it is not a diacritic but
-// a letter of its own. The index holds "straßenbahn" and "gruße". Folding ß→ss
-// here would search for "grusse" and never find anything; that is what the
-// variant below is for.
 const cjkGap = "\x03"
 
 // isCJK says whether a character belongs to a script written without spaces
@@ -113,7 +102,6 @@ func snippetTokens(match string, words int) string {
 // a letter of its own. The index holds "straßenbahn" and "gruße". Folding ß→ss
 // here would search for "grusse" and never find anything; that is what the
 // variant below is for.
-
 func foldQuery(s string) string {
 	r := strings.NewReplacer(
 		"ä", "a", "Ä", "a", "ö", "o", "Ö", "o", "ü", "u", "Ü", "u",

@@ -71,7 +71,7 @@ func TestPublicCollectionTableMissingSchemaKeepsDocumentFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`<title>Untitled · salt.md</title>`, `<h1>Untitled</h1>`, `Fallback &lt;content&gt;`} {
+	for _, want := range []string{`<title>Untitled · dworkspace</title>`, `<h1>Untitled</h1>`, `Fallback &lt;content&gt;`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s", want)
 		}

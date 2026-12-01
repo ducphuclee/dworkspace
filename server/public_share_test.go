@@ -166,7 +166,7 @@ func TestPublicReaderHasNativeThemeAndNoPrintOrComments(t *testing.T) {
 	if r.Code != 200 {
 		t.Fatal(r.Code)
 	}
-	for _, want := range []string{"/assets/native-test.css", "data-public-theme=\"dark\"", "salt-theme", "prefers-color-scheme", "role=\"radiogroup\"", "/public/" + token + "/files/shared.png", "/public/" + token + "/files/inline.txt"} {
+	for _, want := range []string{"/assets/native-test.css", "data-public-theme=\"dark\"", "dworkspace-theme", "prefers-color-scheme", "role=\"radiogroup\"", "/public/" + token + "/files/shared.png", "/public/" + token + "/files/inline.txt"} {
 		if !strings.Contains(h, want) {
 			t.Fatalf("missing %s", want)
 		}

@@ -21,9 +21,34 @@ of downloading Chromium, skip the browser installation and set
 The browser dependency is isolated in this test package; the application has no
 additional runtime dependencies. Tests do not upload fixtures or screenshots.
 
+Automatic-subpages coverage includes document/task parents, direct children,
+live rename/order/move/trash updates, keyboard navigation, nested manual-list
+deduplication, unchanged stored content and narrow layouts. Run it alone with
+`GO_BINARY=/path/to/go PLAYWRIGHT_CHANNEL=chrome node web/tests/subpages.mjs`.
+
+The maintainer capture recipe is `wiki/automatic-subpages.recipe.json`. It uses
+the invented Team handbook and its children from
+`web/scripts/seed-wiki-instance.mjs` on a throwaway instance. Keep it outside the
+active screenshot manifest until the images are taken; existing screenshot
+fingerprints are unchanged.
+
 Inline comments cover selection creation, saved anchors after reload,
 resolve/reopen, narrow light/dark navigation, localized stale-anchor errors in
 German, Spanish and Chinese, draft retention, detachment and deletion.
+
+Editor undo covers Ctrl+Z and Ctrl+Shift+Z in a page, once as a Linux machine
+(where nothing of the browser can stand in for the editor's own history) and
+once with this machine's real keys (#145). Editor Tab covers indenting and
+lifting a block, and that Tab on the first line and Shift+Tab on a top-level
+block leave the focus in the text instead of moving it elsewhere (#144).
+
+Slash-menu coverage includes unique group headings and `/page` creation from
+documents and collection rows, keyboard/mouse selection, inherited workspace,
+title focus, reload persistence, the existing Sub-pages list, preserved parent
+text and visible creation refusal. Run it alone with
+`GO_BINARY=/path/to/go PLAYWRIGHT_CHANNEL=chrome node web/tests/slash-menu.mjs`.
+The Page action and its menu group are also checked in German, Spanish,
+Simplified Chinese and Traditional Chinese.
 
 Callout coverage: all seven preset icons, immediate background changes when
 cycling icons, existing saved blocks, light/dark appearance, dark-mode text

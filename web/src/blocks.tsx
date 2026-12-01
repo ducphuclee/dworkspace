@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createReactBlockSpec, useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/mantine';
 import { ExternalLink, FileText, Table2 } from 'lucide-react';
@@ -12,8 +12,10 @@ import {
 import { MERMAID_REV, renderMermaid } from './mermaidLoader';
 import { PageIcon } from './pageIcon';
 import { openPage, openPageAux } from './pageOpen';
+import type { SaltEditor } from './pageLink';
 import CollectionView, { type EmbedState } from './components/CollectionView';
 import { plural, t } from './i18n';
+import { imeComposing } from './keys';
 
 // Custom dworkspace block types (Welle 17): callout, table of contents, bookmark.
 // Columns are ours (columnsSpec, at the end of this file) and wired in pageLink.tsx.
@@ -157,8 +159,55 @@ export const tocSpec = createReactBlockSpec(
 );
 
 // ---- Sub-pages ----
-// The page's direct children as an inline block, next to Contents. The same
-// data the Structure panel shows, but placed by the author in the document.
+// Both the automatic list and the optional author-placed block use the same
+// permission-filtered page tree and navigation.
+function Subpages({ automatic = false }: { automatic?: boolean }) {
+  const { pagesById, pageId, onNavigate, onOpenInNewTab } = useBlockCtx();
+  if (!pageId) return null;
+  const openers = { onNavigate, onOpenInNewTab };
+  const kids = [...pagesById.values()]
+    .filter((p) => p.parentId === pageId && !p.trashed)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  if (automatic && kids.length === 0) return null;
+  return (
+    <div className={automatic ? 'child-pages' : 'bn-toc bn-subpages'} contentEditable={false}>
+      {!automatic && <div className="bn-toc-title">{t('Sub-pages')}</div>}
+      {!automatic && kids.length === 0 && <div className="bn-toc-empty">{t('No sub-pages')}</div>}
+      {kids.map((p) => (
+        <button
+          key={p.id}
+          type="button"
+          className={automatic ? 'child-page-link' : 'bn-toc-entry'}
+          onClick={(e) => openPage(e, p.id, openers)}
+          onAuxClick={(e) => openPageAux(e, p.id, openers)}
+          title={p.title || t('Untitled')}
+        >
+          <PageIcon icon={p.icon} size={automatic ? 18 : 14} fallback={automatic ? <FileText size={18} /> : undefined} />
+          {' '}<span className={automatic ? 'child-page-title' : undefined}>{p.title || t('Untitled')}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function AutomaticSubpages({ editor }: { editor: SaltEditor }) {
+  const [hasListing, setHasListing] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      let found = false;
+      editor.forEachBlock((block) => {
+        if (block.type === 'subpages') found = true;
+        return !found;
+      });
+      setHasListing(found);
+    };
+    check();
+    return editor.onChange(check);
+  }, [editor]);
+  // Render the live tree without inserting or saving document blocks.
+  return hasListing ? null : <Subpages automatic />;
+}
+
 export const subpagesSpec = createReactBlockSpec(
   {
     type: 'subpages',
@@ -166,32 +215,7 @@ export const subpagesSpec = createReactBlockSpec(
     content: 'none',
   } as const,
   {
-    render: () => {
-      const { pagesById, pageId, onNavigate, onOpenInNewTab } = useBlockCtx();
-      if (!pageId) return null;
-      const openers = { onNavigate, onOpenInNewTab };
-      const kids = [...pagesById.values()]
-        .filter((p) => p.parentId === pageId && !p.trashed)
-        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-      return (
-        <div className="bn-toc bn-subpages" contentEditable={false}>
-          <div className="bn-toc-title">{t('Sub-pages')}</div>
-          {kids.length === 0 && <div className="bn-toc-empty">{t('No sub-pages')}</div>}
-          {kids.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className="bn-toc-entry"
-              onClick={(e) => openPage(e, p.id, openers)}
-              onAuxClick={(e) => openPageAux(e, p.id, openers)}
-              title={p.title || t('Untitled')}
-            >
-              <PageIcon icon={p.icon} size={14} /> {p.title || t('Untitled')}
-            </button>
-          ))}
-        </div>
-      );
-    },
+    render: () => <Subpages />,
   },
 );
 
@@ -246,7 +270,7 @@ export const bookmarkSpec = createReactBlockSpec(
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 e.stopPropagation();
-                if (e.key === 'Enter' && draft.trim()) {
+                if (e.key === 'Enter' && !imeComposing(e) && draft.trim()) {
                   let u = draft.trim();
                   if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
                   editor.updateBlock(block, { props: { url: u } } as never);
@@ -535,17 +559,39 @@ export const mermaidSpec = createReactBlockSpec(
       const [editing, setEditing] = useState(!code);
       const [draft, setDraft] = useState(code);
       const [error, setError] = useState('');
+      // Read-only views cannot write the block, so the freshly drawn picture
+      // lives here instead.
+      const [localSvg, setLocalSvg] = useState('');
+      const lastRendered = useRef<string | null>(svg && rev === MERMAID_REV ? code : null);
 
       // Re-drawn whenever the source changes, and the result written back to the
       // block. Guarded so a diagram that has not changed does not rewrite the
       // page on every mount — an edit is a real change to the document.
       useEffect(() => {
         let alive = true;
-        if (!code) return;
+        if (!code) {
+          setLocalSvg('');
+          setError('');
+          lastRendered.current = null;
+          return;
+        }
+        // Stored SVG already matches this source and renderer generation, so
+        // there is nothing to draw and nothing to write.
+        if (lastRendered.current === code && rev === MERMAID_REV && (svg || localSvg)) return;
         void renderMermaid('mmd-' + block.id, code).then((r) => {
           if (!alive) return;
           setError(r.error);
-          if (r.svg && (r.svg !== svg || rev !== MERMAID_REV)) {
+          if (!r.svg) {
+            lastRendered.current = null;
+            return;
+          }
+          lastRendered.current = code;
+          if (!editor.isEditable) {
+            setLocalSvg(r.svg);
+            return;
+          }
+          setLocalSvg('');
+          if (r.svg !== svg || rev !== MERMAID_REV) {
             editor.updateBlock(block, { props: { svg: r.svg, rev: MERMAID_REV } } as never);
           }
         });
@@ -554,9 +600,16 @@ export const mermaidSpec = createReactBlockSpec(
         };
       }, [code, rev]);
 
+      const displaySvg = localSvg || svg;
+      const isStale = !localSvg && stale;
+
       const save = () => {
         setEditing(false);
-        if (draft !== code) editor.updateBlock(block, { props: { code: draft } } as never);
+        if (draft !== code) {
+          setLocalSvg('');
+          lastRendered.current = null;
+          editor.updateBlock(block, { props: { code: draft, svg: '', rev: 0 } } as never);
+        }
       };
 
       return (
@@ -583,7 +636,7 @@ export const mermaidSpec = createReactBlockSpec(
               />
               <p className="bn-mermaid-hint">{t('Leave the box to draw it. Escape discards.')}</p>
             </div>
-          ) : svg && !error && !stale ? (
+          ) : displaySvg && !error && !isStale ? (
             // An <img>, not the SVG markup itself. This button lives inside
             // ProseMirror's DOM, and ProseMirror rebuilds a node view whenever
             // it likes — markup written into it (by React or by hand) was
@@ -601,7 +654,7 @@ export const mermaidSpec = createReactBlockSpec(
                 setEditing(true);
               }}
             >
-              <img src={svgDataURI(svg)} alt="" style={diagramSize(svg)} />
+              <img src={svgDataURI(displaySvg)} alt="" style={diagramSize(displaySvg)} />
             </button>
           ) : (
             <button

@@ -14,6 +14,15 @@ MCP surface calls a **database**: `create_database`, `embed_database`,
 to change, because renaming a tool breaks every agent configuration already in
 the field.
 
+### Block and image asset tools
+
+- `insert_blocks` inserts BlockNote JSON blocks into a writable page. Use
+  `before_block_id` or `after_block_id` to choose a position; omit both to append.
+- `upload_asset` stores an image without inserting a block and returns an asset
+  ID and internal URL. An optional `page_id` associates it with a writable page.
+- `get_asset` reads an image referenced by a readable page as MCP image content.
+  Supply both `page_id` and `asset_id`; workspace and page permissions apply.
+
 ## How a call works
 
 The endpoint is `/mcp` and accepts POST only. Anything else answers `405` with

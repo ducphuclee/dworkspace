@@ -103,6 +103,12 @@ export default function CommentsPanel({
   pendingSnippet,
   onClearPending,
   highlightTarget,
+  pendingAnchor,
+  activeComment,
+  anchorStatuses,
+  draft: body,
+  onDraftChange: setBody,
+  narrow,
 }: {
   pageId: string;
   workspaceId: string;
@@ -119,9 +125,14 @@ export default function CommentsPanel({
    *  so clicking the same dot twice in a row re-triggers the highlight
    *  instead of being a no-op React state update. */
   highlightTarget?: { blockId: string; at: number } | null;
+  pendingAnchor?: import('../types').CommentAnchor;
+  activeComment?: string | null;
+  anchorStatuses?: Record<string, boolean>;
+  draft: string;
+  onDraftChange: (draft: string) => void;
+  narrow: boolean;
 }) {
   const [comments, setComments] = useState<Comment[]>([]);
-  const [body, setBody] = useState('');
   const [showResolved, setShowResolved] = useState(false);
   const [highlightedIds, setHighlightedIds] = useState<Set<string>>(new Set());
   const listRef = useRef<HTMLDivElement>(null);
@@ -243,6 +254,15 @@ export default function CommentsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [highlightTarget?.blockId, highlightTarget?.at, comments]);
 
+  useEffect(() => {
+    if (!activeComment) return;
+    const el = listRef.current?.querySelector(`[data-comment-id="${activeComment}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedIds(new Set([activeComment]));
+    const timer = window.setTimeout(() => setHighlightedIds(new Set()), 1600);
+    return () => window.clearTimeout(timer);
+  }, [activeComment, comments]);
+
   const add = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const text = body.trim();
@@ -252,7 +272,7 @@ export default function CommentsPanel({
     setMentionAt(null);
     if (boxRef.current) boxRef.current.style.height = '';
     try {
-      await api.createComment(pageId, text, blockId);
+      await api.createComment(pageId, text, blockId, pendingAnchor);
       clearActiveTarget();
       load();
       // Your own contribution should be visible, not below the fold.
@@ -381,6 +401,13 @@ export default function CommentsPanel({
                       <span className="cp-author">{name}</span>
                       <time className="cp-time">{when(c.createdAt)}</time>
                     </div>
+                    {c.anchor && (
+                      <button type="button" className="cp-quote" disabled={anchorStatuses?.[c.id] === false}
+                        onClick={() => { window.dispatchEvent(new CustomEvent('salt:comment-jump', { detail: c.id })); if (narrow || window.matchMedia('(max-width: 900px)').matches) onClose(); }}>
+                        <span>{c.anchor.quote}</span>
+                        {anchorStatuses?.[c.id] === false && <small>{t('Original text no longer available')}</small>}
+                      </button>
+                    )}
                     <div className="cp-body">{renderCommentBody(c.body)}</div>
                     <div className="cp-actions">
                       <button
@@ -410,7 +437,8 @@ export default function CommentsPanel({
       </div>
 
       <form className="cp-compose" onSubmit={add}>
-        {activeTarget && (
+        {pendingAnchor && <div className="cp-pending"><span>{pendingAnchor.quote}</span><button type="button" onClick={clearActiveTarget} aria-label={t('Remove selected text')}>×</button></div>}
+        {activeTarget && !pendingAnchor && (
           <div className="cp-pending-target">
             <Quote size={12} />
             <span className="cp-pending-target-text">

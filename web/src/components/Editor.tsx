@@ -4,28 +4,28 @@ import {
   SuggestionMenuController,
   getDefaultReactSlashMenuItems,
   FormattingToolbarController,
-  FormattingToolbar,
-  getFormattingToolbarItems,
   useBlockNoteEditor,
   useComponentsContext,
 } from '@blocknote/react';
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core';
-import { en as coreEn } from '@blocknote/core/locales';
+import { de as coreDe, en as coreEn, es as coreEs, zh as coreZh, zhTW as coreZhTW } from '@blocknote/core/locales';
 import { BlockNoteView } from '@blocknote/mantine';
 import { api, ApiError, materializeQuery } from '../api';
 import { toast } from '../toast';
-import type { Backlink, CollectionConfig, Page, PageMeta, PropOption, Revision, User } from '../types';
+import type { Backlink, CollectionConfig, Comment, CommentAnchor, Page, PageMeta, PropOption, Revision, User } from '../types';
 import { formatRelative } from '../format';
 import { DworkspaceProvider } from '../collab';
-import { plural, t } from '../i18n';
+import { getLocale, plural, t } from '../i18n';
 import PropertyValue from './PropertyValue';
 import { dworkspaceSchema } from '../pageLink';
 import IconPicker from './IconPicker';
 import { PageIcon } from '../pageIcon';
 import { BlockContext, EmbedDepthContext } from '../blockContext';
 import { revealBlock } from '../revealBlock';
+import { AutomaticSubpages } from '../blocks';
 import { exitsDown, exitsStart, focusedKey, focusItem, focusKey, navItem, nothingBefore, useNavRegion } from '../nav';
-import { useShortcut } from '../keys';
+import { imeComposing, useShortcut } from '../keys';
+import { readPageScroll, writePageScroll } from '../pageUiState';
 import CollectionView from './CollectionView';
 import { HistoryModal } from './PageHistory';
 import ProposalReviewModal, { PROPOSALS_CHANGED } from './ProposalReviewModal';
@@ -46,6 +46,25 @@ import { collectTags, suggestTags } from '../tagSuggest';
 import { modalOpen, useMenuDismiss } from '../modal';
 import { Menu, Star, Lock, LockOpen, Globe, MessageSquare, History, MoreHorizontal, Printer, FileCode, FileText, Upload, AlignLeft, Check, Image as ImageIcon , Smile, PanelRight, Link2, Trash2, FilePlus2, Columns2, Workflow, Rss, GitCompare, Clock3} from 'lucide-react';
 import { blockTypeFor, carriesExternalFiles } from '../dropFiles';
+import { InlineCommentToolbar, inlineCommentsExtension, useInlineComments, type InlineCommentsLive } from './InlineComments';
+
+const blockNoteDictionaries: Record<string, typeof coreEn> = {
+  en: coreEn, de: consistentGroups(coreDe), es: consistentGroups(coreEs),
+  'zh-Hans': consistentGroups(coreZh), 'zh-Hant': consistentGroups(coreZhTW),
+};
+
+function consistentGroups(dict: typeof coreEn): typeof coreEn {
+  type Item = { group: string };
+  const english = coreEn.slash_menu as unknown as Record<string, Item>;
+  const local: Record<string, Item> = { ...(dict.slash_menu as unknown as Record<string, Item>) };
+  const names = new Map<string, string>();
+  for (const [key, item] of Object.entries(english)) {
+    if (!local[key]) continue;
+    if (!names.has(item.group)) names.set(item.group, local[key].group);
+    local[key] = { ...local[key], group: names.get(item.group)! };
+  }
+  return { ...dict, slash_menu: local as unknown as typeof dict.slash_menu };
+}
 
 // Flattens one BlockNote block's inline content down to plain text, for the
 // short "commenting on: …" preview — the comment itself only ever stores a
@@ -70,10 +89,8 @@ function blockPlainText(value: unknown): string {
 function CommentFormattingToolbar({ onAddSectionComment }: { onAddSectionComment?: (blockId: string, snippet: string) => void }) {
   const editor = useBlockNoteEditor();
   const components = useComponentsContext();
-  if (!components || !onAddSectionComment) return <FormattingToolbar>{getFormattingToolbarItems()}</FormattingToolbar>;
+  if (!components || !onAddSectionComment) return null;
   return (
-    <FormattingToolbar>
-      {getFormattingToolbarItems()}
       <components.FormattingToolbar.Button
         mainTooltip={t('Comment on this section')}
         label={t('Comment')}
@@ -84,7 +101,6 @@ function CommentFormattingToolbar({ onAddSectionComment }: { onAddSectionComment
           onAddSectionComment(pos.block.id, snippet);
         }}
       />
-    </FormattingToolbar>
   );
 }
 
@@ -143,6 +159,24 @@ export default function Editor(props: EditorProps) {
   // scrolled there) still re-trigger the highlight instead of being a no-op
   // React state update.
   const [openCommentTarget, setOpenCommentTarget] = useState<{ blockId: string; at: number } | null>(null);
+  const [inlinePending, setInlinePending] = useState<{ anchor: CommentAnchor; blockId: string } | null>(null);
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [activeComment, setActiveComment] = useState<string | null>(null);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [anchorStatuses, setAnchorStatuses] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    let alive = true;
+    setComments([]);
+    setInlinePending(null);
+    setActiveComment(null);
+    setCommentDraft('');
+    setAnchorStatuses({});
+    const load = () => void api.listComments(props.pageId).then((items) => { if (alive) setComments(items); }).catch(() => {});
+    load();
+    window.addEventListener(COMMENTS_CHANGED, load);
+    window.addEventListener('focus', load);
+    return () => { alive = false; window.removeEventListener(COMMENTS_CHANGED, load); window.removeEventListener('focus', load); };
+  }, [props.pageId]);
 
   // Both panels occupy the same strip on the right, so opening one closes the
   // other. Sharing the width would leave two columns too narrow to be either.
@@ -164,10 +198,12 @@ export default function Editor(props: EditorProps) {
       setStructurePanelOpen(false);
     } else {
       setPendingComment(null);
+      setInlinePending(null);
     }
   };
   const toggleStructure = () => showStructure(!structureOpen);
   const addSectionComment = (blockId: string, snippet: string) => {
+    setInlinePending(null);
     setPendingComment({ blockId, snippet });
     showComments(true);
     // Confirms which block got picked — without this, selecting text and
@@ -353,15 +389,25 @@ export default function Editor(props: EditorProps) {
             onReset={() => setNonce((n) => n + 1)}
             onAddSectionComment={canComment ? addSectionComment : undefined}
             onOpenCommentAt={canComment ? openCommentAt : undefined}
+            comments={comments}
+            onCommentSelection={(anchor, blockId) => { setPendingComment(null); setInlinePending({ anchor, blockId }); setActiveComment(null); showComments(true); }}
+            onCommentOpen={(id) => { setActiveComment(id); showComments(true); }}
+            onAnchorStatuses={(statuses) => setAnchorStatuses((previous) => JSON.stringify(previous) === JSON.stringify(statuses) ? previous : statuses)}
           />
         )}
       </PageHeader>
       {commentsOpen && canComment && (
         <CommentsPanel
           pageId={page.id}
-          pendingBlockId={pendingComment?.blockId}
-          pendingSnippet={pendingComment?.snippet}
-          onClearPending={() => setPendingComment(null)}
+          pendingBlockId={inlinePending?.blockId ?? pendingComment?.blockId}
+          pendingSnippet={inlinePending?.anchor.quote ?? pendingComment?.snippet}
+          pendingAnchor={inlinePending?.anchor}
+          draft={commentDraft}
+          onDraftChange={setCommentDraft}
+          narrow={narrow}
+          activeComment={activeComment}
+          anchorStatuses={anchorStatuses}
+          onClearPending={() => { setPendingComment(null); setInlinePending(null); }}
           highlightTarget={openCommentTarget}
           workspaceId={page.workspaceId}
           myUserId={props.user.id}
@@ -866,8 +912,14 @@ function PageHeader({
     const el = bodyRef.current;
     if (!el) return;
     let scrolled = false;
+    let saveRaf = 0;
+    let lastGesture = 0;
+    let lastTop = el.scrollTop;
+    const markGesture = () => { lastGesture = Date.now(); };
+    const maySave = () => Date.now() - lastGesture < 2000;
     const onScroll = () => {
       const s = el.scrollTop;
+      lastTop = s;
       if (!scrolled && s > 110) {
         scrolled = true;
         el.classList.add('scrolled');
@@ -875,11 +927,41 @@ function PageHeader({
         scrolled = false;
         el.classList.remove('scrolled');
       }
+      if (maySave()) {
+        cancelAnimationFrame(saveRaf);
+        saveRaf = requestAnimationFrame(() => { if (maySave()) writePageScroll(pageId, el.scrollTop); });
+      }
     };
     onScroll();
     el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
-  }, []);
+    el.addEventListener('wheel', markGesture, { passive: true });
+    el.addEventListener('touchmove', markGesture, { passive: true });
+    el.addEventListener('pointerdown', markGesture);
+    el.addEventListener('keydown', markGesture);
+    return () => {
+      cancelAnimationFrame(saveRaf);
+      if (maySave()) writePageScroll(pageId, lastTop);
+      el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('wheel', markGesture);
+      el.removeEventListener('touchmove', markGesture);
+      el.removeEventListener('pointerdown', markGesture);
+      el.removeEventListener('keydown', markGesture);
+    };
+  }, [pageId]);
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    const saved = el && readPageScroll(pageId);
+    if (!el || !saved) return;
+    let tries = 60;
+    let raf = 0;
+    const restore = () => {
+      el.scrollTop = saved.top;
+      if (el.scrollTop < saved.top - 2 && --tries > 0) raf = requestAnimationFrame(restore);
+    };
+    raf = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(raf);
+  }, [pageId]);
 
   const togglePrivate = () => {
     const next = visibility === 'private' ? 'workspace' : 'private';
@@ -1190,7 +1272,7 @@ function PageHeader({
                       value={sharePassword}
                       onChange={(e) => setSharePassword(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && (!shareUrl || shareSettingsChanged)) {
+                        if (e.key === 'Enter' && !imeComposing(e) && (!shareUrl || shareSettingsChanged)) {
                           e.preventDefault();
                           void createShare();
                         }
@@ -1508,7 +1590,7 @@ function PageHeader({
           onKeyDown={(e) => {
             // A title is a single line of text: Enter never inserts a newline
             // (it jumps into the body instead of breaking the title).
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !imeComposing(e)) {
               e.preventDefault();
               // The region knows how to focus its own items, including the one
               // that wraps a ProseMirror rather than being an input.
@@ -1609,6 +1691,7 @@ function PageHeader({
                   }}
                   onFocus={() => setTagSuggestOpen(true)}
                   onKeyDown={(e) => {
+                    if (imeComposing(e)) return;
                     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                       if (!tagHits.length) return;
                       e.preventDefault();
@@ -1705,8 +1788,8 @@ function CoverMenu({
       if (t.closest?.('.cover-trigger, .cover-btn')) return;
       if (ref.current && !ref.current.contains(t)) onClose();
     };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
   }, [onClose]);
   return (
     <div className="cover-menu" ref={ref}>
@@ -1756,6 +1839,10 @@ interface CollabProps {
   /** Clicking a comment marker dot in the document — opens the panel and
    *  scrolls/highlights the comment(s) attached to that block. */
   onOpenCommentAt?: (blockId: string) => void;
+  comments: Comment[];
+  onCommentSelection: (anchor: CommentAnchor, blockId: string) => void;
+  onCommentOpen: (id: string) => void;
+  onAnchorStatuses: (statuses: Record<string, boolean>) => void;
 }
 
 function CollabEditor({ page, user, theme, canEdit, onReset, ...rest }: CollabProps) {
@@ -1867,6 +1954,10 @@ function BlockContent({
   structureOpen,
   onAddSectionComment,
   onOpenCommentAt,
+  comments,
+  onCommentSelection,
+  onCommentOpen,
+  onAnchorStatuses,
 }: {
   provider: DworkspaceProvider;
   pageId: string;
@@ -1884,9 +1975,18 @@ function BlockContent({
   onPagesChanged: () => void;
   onAddSectionComment?: (blockId: string, snippet: string) => void;
   onOpenCommentAt?: (blockId: string) => void;
+  comments: Comment[];
+  onCommentSelection: (anchor: CommentAnchor, blockId: string) => void;
+  onCommentOpen: (id: string) => void;
+  onAnchorStatuses: (statuses: Record<string, boolean>) => void;
 }) {
+  // Read by the comment highlighting, which has to be in the editor from the
+  // start: added later, it switched off undo (#145).
+  const [commentsLive] = useState<InlineCommentsLive>(() => ({ provider, comments, onOpen: onCommentOpen }));
+  const [commentsExtension] = useState(() => inlineCommentsExtension(commentsLive));
   const editor = useCreateBlockNote({
     schema: dworkspaceSchema,
+    extensions: [commentsExtension],
     collaboration: {
       provider,
       fragment: provider.doc.getXmlFragment('blocknote'),
@@ -1899,8 +1999,9 @@ function BlockContent({
     // always passed a page id.
     uploadFile: (file: File) => api.upload(file, pageId),
     // Column layout: edge-drop cursor + its dictionary entries.
-    dictionary: coreEn,
+    dictionary: blockNoteDictionaries[getLocale()] ?? coreEn,
   });
+  useInlineComments(editor, commentsLive, provider, comments, onCommentOpen, onAnchorStatuses);
 
   // Ctrl+Enter, kept literal (not `mod`) on every platform — ⌘↩ already means
   // something to plenty of hands from other editors, and borrowing it here
@@ -2150,6 +2251,14 @@ function BlockContent({
         group: 'Basic blocks',
         icon: <span>📑</span>,
         onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: 'toc' } as never),
+      },
+      {
+        title: t('Page'),
+        subtext: t('Create a subpage'),
+        aliases: ['page', 'subpage', 'child', 'seite', 'unterseite', 'pagina'], // i18n-ok: multilingual search aliases
+        group: editor.dictionary.slash_menu.paragraph.group,
+        icon: <FilePlus2 size={18} />,
+        onItemClick: () => onCreatePage(pageId),
       },
       {
         title: t('Sub-pages'),
@@ -2502,7 +2611,7 @@ function BlockContent({
           {t('Drop to add to this page')}
         </div>
       )}
-      <div className="editor-inner" onClickCapture={onFileClick}>
+      <div className="editor-inner" onClickCapture={onFileClick} onKeyDown={keepTabInText}>
         {/* The database block renders inside the editor and would otherwise
             not reach the page list, the tag colours or navigation. */}
         <div className="comment-marker-anchor" ref={markerAnchorRef}>
@@ -2524,9 +2633,10 @@ function BlockContent({
             getItems={getWikiItems}
           />
           <FormattingToolbarController
-            formattingToolbar={() => <CommentFormattingToolbar onAddSectionComment={onAddSectionComment} />}
+            formattingToolbar={() => <InlineCommentToolbar editor={editor} provider={provider} onSelect={onCommentSelection} sectionButton={<CommentFormattingToolbar onAddSectionComment={onAddSectionComment} />} />}
           />
         </BlockNoteView>
+        <AutomaticSubpages editor={editor} />
         </EmbedDepthContext.Provider>
         </BlockContext.Provider>
         {/* Comment markers as a separate, React-owned overlay rather than
@@ -2571,6 +2681,24 @@ function BlockContent({
       )}
     </div>
   );
+}
+
+/** Tab indents a block and Shift+Tab lifts it. Where neither is possible (the
+ *  first block has nothing to go under, a top-level block nothing to leave)
+ *  BlockNote lets the key through, although its own comment says it means to
+ *  keep it, and the browser moved the focus out of the text: on the first line
+ *  Tab landed in whatever came next on the page (#144). This runs after the
+ *  editor has had its turn, so a handled Tab arrives here already prevented.
+ *  With text selected the key is left alone, because then it leads into the
+ *  formatting toolbar; in a field inside a block (a diagram's source) it keeps
+ *  its ordinary meaning. */
+function keepTabInText(e: React.KeyboardEvent) {
+  if (e.key !== 'Tab' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+  const target = e.target as HTMLElement;
+  if (!target.isContentEditable || target.closest('input, textarea, select')) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) return;
+  e.preventDefault();
 }
 
 // "Linked references" — other pages that @-mention this one.

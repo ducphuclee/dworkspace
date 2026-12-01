@@ -205,8 +205,9 @@ func (s *Server) reindexChunks(pageID, workspaceID, title string, content []byte
 		// paragraph — i18n-ok: "Vertrag Kündigung" is the example that showed it.
 		// It is stored here rather than only in the index because the index no
 		// longer keeps a copy of anything (see searchTablesDDL).
+		indexTitle, indexHeading, indexText := ftsText(title), ftsText(c.Heading), ftsText(c.Text)
 		res, err := s.db.Exec(`INSERT INTO page_chunks (page_id, workspace_id, ord, title, heading, text)
-			VALUES (?, ?, ?, ?, ?, ?)`, pageID, workspaceID, c.Ord, title, c.Heading, c.Text)
+			VALUES (?, ?, ?, ?, ?, ?)`, pageID, workspaceID, c.Ord, indexTitle, indexHeading, indexText)
 		if err != nil {
 			return err
 		}
@@ -215,7 +216,7 @@ func (s *Server) reindexChunks(pageID, workspaceID, title string, content []byte
 			return err
 		}
 		if _, err := s.db.Exec(`INSERT INTO chunks_fts (rowid, title, heading, text) VALUES (?, ?, ?, ?)`,
-			seq, title, c.Heading, c.Text); err != nil {
+			seq, indexTitle, indexHeading, indexText); err != nil {
 			return err
 		}
 	}

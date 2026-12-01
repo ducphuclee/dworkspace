@@ -37,7 +37,7 @@ import (
 
 // ftsVersion is the version this build expects. Raise it whenever the
 // tokenizer line or the column layout changes.
-const ftsVersion = "4"
+const ftsVersion = "5"
 
 const cjkGap = "\x03"
 

@@ -1315,7 +1315,7 @@ func (s *Server) searchChunks(userID, match string, ws []string, want int) []sea
 		qArgs := append([]any{}, args...)
 		rows, err := s.db.Query(`
 			SELECT c.page_id, p.title, p.icon, c.heading,
-			       snippet(chunks_fts, 2, char(1), char(2), '…', 18)
+			       snippet(chunks_fts, 2, char(1), char(2), '…', `+snippetTokens(match, 18)+`)
 			FROM chunks_fts
 			JOIN page_chunks c ON c.seq = chunks_fts.rowid
 			JOIN pages p ON p.id = c.page_id
@@ -1336,6 +1336,7 @@ func (s *Server) searchChunks(userID, match string, ws []string, want int) []sea
 		for rows.Next() {
 			var res searchResult
 			if rows.Scan(&res.ID, &res.Title, &res.Icon, &res.Heading, &res.Snippet) == nil {
+				res.Heading = readableSnippet(res.Heading)
 				res.Snippet = readableSnippet(res.Snippet)
 				cand = append(cand, res)
 			}

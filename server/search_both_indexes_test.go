@@ -96,7 +96,7 @@ func TestSearchFindsAWordCutBetweenTwoPassages(t *testing.T) {
 	short := c.page("Ordinary paragraph", paragraph("今天讨论数据库迁移方案。"))
 
 	var inPassage int
-	if err := c.s.db.QueryRow(`SELECT count(*) FROM chunks_fts JOIN page_chunks p ON p.id = chunks_fts.chunk_id
+	if err := c.s.db.QueryRow(`SELECT count(*) FROM chunks_fts JOIN page_chunks p ON p.seq = chunks_fts.rowid
 		WHERE chunks_fts MATCH ? AND p.page_id = ?`, ftsMatch("数据库"), long).Scan(&inPassage); err != nil {
 		t.Fatal(err)
 	}

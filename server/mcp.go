@@ -137,6 +137,8 @@ var readTools = map[string]bool{
 	"list": true, "search": true, "get_page": true, "query_rows": true,
 	"get_collection": true, "get_links": true, "whoami": true,
 	"get_workspace": true, "get_permissions": true, "get_import_status": true,
+	"get_asset": true, "skill_catalog": true, "skill_resolve": true,
+	"skill_get": true, "skill_client_package": true,
 }
 
 // The MCP annotations of the writing tools. readOnlyHint is not among them:
@@ -165,7 +167,12 @@ func init() {
 			t["annotations"] = map[string]any{"readOnlyHint": true, "openWorldHint": false}
 			continue
 		}
-		a := map[string]any{"readOnlyHint": false}
+		a := map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false}
+		if t["name"] == "import_url" {
+			for k, v := range fetches {
+				a[k] = v
+			}
+		}
 		declared, _ := t["annotations"].(map[string]any)
 		for k, v := range declared {
 			a[k] = v
@@ -225,6 +232,7 @@ var mcpTools = []map[string]any{
 				"multimodal":       map[string]any{"type": "boolean", "description": "Return ordered native blocks as JSON, preserving image placement and captions. Use get_asset to inspect pixels."},
 				"section":          map[string]any{"type": "string", "description": "Read one section: the heading path as the outline writes it, e.g. \"Hợp đồng › Chấm dứt\". The last heading alone is accepted when it is unambiguous. Pass \"*\" to read a long page in full anyway."},
 				"include_children": map[string]any{"type": "boolean", "description": "Also return every sub-page, one after another (default false). A sub-tree too large for one answer comes back as this page in full plus a list of what hangs off it, each with its size and id, so you can read the ones you need."},
+				"include_notes":    map[string]any{"type": "boolean", "description": "Include the page's note trail."},
 			},
 			"required": []string{"page_id"}},
 	},
@@ -1134,20 +1142,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 	// Every writing tool MUST be listed here, or a read-only token may write
 	// with it. Two of the merged tools carry read AND write actions, so for them
 	// the ACTION decides — see below.
-	mutating := name == "create_page" || name == "write_content" || name == "update_page" ||
-		name == "set_trashed" || name == "upload_file" || name == "upload_asset" || name == "insert_blocks" ||
-		name == "set_properties" || name == "create_database" ||
-		name == "duplicate_page" ||
-		name == "update_schema" || name == "set_view" || name == "delete_view" ||
-		name == "create_rows" ||
-		name == "delete_comment" ||
-		name == "set_sharing" ||
-		name == "embed_database" || name == "import_url" ||
-		name == "working_on" || name == "note" ||
-		// Workspace rules (W123): a proposal is inert, but it IS a write.
-		name == "propose_workspace_rules" ||
-		// skill_push only ever writes a DRAFT, but a draft is a write.
-		name == "skill_push"
+	mutating := !readTools[name]
 	switch name {
 	case "revisions":
 		// Reading the history is a read; putting a page back is not.
@@ -1155,7 +1150,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 	case "comments":
 		mutating = args.Action == "add" || args.Action == "resolve" || args.Action == "reopen"
 	case "proposals":
-		mutating = args.Action == "create"
+		mutating = args.Action != "list" && args.Action != "get"
 	}
 	// Any call naming a page is a sign of life for whatever THIS account has
 	// checked in there, so an agent working inside dworkspace stays fresh without
@@ -1300,7 +1295,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			if err != nil {
 				return "", err
 			}
-			return wrapUntrusted(md), nil
+			return wrapUntrusted(md + trail), nil
 		case "insert_blocks":
 			if err := s.mcpInsertBlocks(args.PageID, args.Blocks, args.BeforeBlockID, args.AfterBlockID); err != nil {
 				return "", err
@@ -1567,12 +1562,12 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			if len(data) == 0 {
 				return "", fmt.Errorf("no file content: pass the bytes as data_base64")
 			}
-			name := newID() + clean
-			path := filepath.Join(s.dataDir, "files", name)
+			fileName := newID() + clean
+			path := filepath.Join(s.dataDir, "files", fileName)
 			if err := os.WriteFile(path, data, 0o644); err != nil {
 				return "", err
 			}
-			url := "/files/" + name
+			url := "/files/" + fileName
 			if args.PageID != "" && name == "upload_file" {
 				blockType := "file"
 				switch clean {
@@ -1584,18 +1579,18 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 					return "", err
 				}
 				if clean == ".pdf" {
-					s.indexFileText(name, args.PageID, extractPDFText(path))
+					s.indexFileText(fileName, args.PageID, extractPDFText(path))
 				}
 			}
 			// The file index (W125). This was missing here while the HTTP
 			// upload had it, so several hundred files uploaded by an agent
 			// were on disk, on their pages, and searchable — but absent from
 			// list_files, which reads the index and nothing else.
-			s.recordFile(name, args.PageID, filepath.Base(args.FileName))
+			s.recordFile(fileName, args.PageID, filepath.Base(args.FileName))
 			if name == "upload_file" {
 				return fmt.Sprintf("Uploaded %s → %s", args.FileName, url), nil
 			}
-			return fmt.Sprintf(`{"assetId":%q,"url":%q,"name":%q}`, name, url, args.FileName), nil
+			return fmt.Sprintf(`{"assetId":%q,"url":%q,"name":%q}`, fileName, url, args.FileName), nil
 		case "query_rows":
 			filters := make([]rowFilter, 0, len(args.Filter))
 			for _, f := range args.Filter {
@@ -1792,10 +1787,7 @@ func (s *Server) mcpSearch(u *user, q string) (string, error) {
 	// real difference: it gets the paragraph that matches together with its heading
 	// path — instead of "something is in this 4000-word page" plus having to load
 	// the whole thing.
-	hits := s.searchChunks(userID, ftsMatch(q), ws, 20)
-	if len(hits) == 0 {
-		hits = append(hits, s.searchWholePages(userID, ftsMatch(q), ws, 20-len(hits), map[string]bool{})...)
-	}
+	hits := s.searchHits(userID, ftsMatch(q), ws, 20)
 	// Which workspace each hit is in, when there is more than one it could be.
 	// Two pages of the same name in two workspaces came back as two identical
 	// bullets, and picking between them was left to an agent that had nothing to

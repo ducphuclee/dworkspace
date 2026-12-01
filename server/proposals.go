@@ -1624,7 +1624,60 @@ func (s *Server) mcpProposalPayload(p pageChangeProposal, message string) (map[s
 	}, nil
 }
 
+// mcpWriteOutcome is what a WRITING tool answers: what happened and where to
+// find it. It deliberately leaves out the proposal body and the canonical page.
+// Those made create_page, a title change or a replace answer with the whole
+// document — tens of thousands of characters for a short page, sent twice when
+// the client also took the structured copy — and the top-level "id" was the
+// PROPOSAL id even when a real page had been created, so an agent that used it
+// as a page id got "not found". Here "id" is set only when a page exists, and it
+// is that page. A proposal is read in full through the proposals tool
+// (mcpProposalPayload), which is where reviewing one belongs.
+func (s *Server) mcpWriteOutcome(p pageChangeProposal, message string) map[string]any {
+	out := map[string]any{"kind": p.Kind, "status": p.Status, "title": p.ProposedTitle, "message": message,
+		// The review-relevant metadata without any document body, in both cases:
+		// an applied write still went through a proposal row, and that row is
+		// what the audit trail and fact review name.
+		"proposal": map[string]any{
+			"id": p.ID, "pageId": p.PageID, "kind": p.Kind, "status": p.Status, "summary": p.Summary,
+			"factReview": p.FactReview, "relatedCandidates": p.Related, "selectedRelatedIds": p.SelectedRelated,
+		},
+	}
+	if p.Status == proposalStatusPublished && p.PageID != "" {
+		path := "/p/" + p.PageID
+		out["id"], out["pageId"], out["path"] = p.PageID, p.PageID, path
+		if url := s.mcpReviewURL(path); url != "" {
+			out["url"] = url
+		}
+		return out
+	}
+	reviewPath := "/review/proposals/" + p.ID
+	if p.Kind != proposalKindCreate {
+		reviewPath = "/p/" + p.PageID + "?proposals=" + p.ID
+	}
+	out["proposalId"], out["reviewPath"] = p.ID, reviewPath
+	if p.PageID != "" {
+		out["pageId"] = p.PageID
+	}
+	if url := s.mcpReviewURL(reviewPath); url != "" {
+		out["reviewUrl"] = url
+	}
+	return out
+}
+
+func (s *Server) mcpWriteOutcomeJSON(p pageChangeProposal, message string) (string, error) {
+	b, err := json.Marshal(s.mcpWriteOutcome(p, message))
+	return string(b), err
+}
+
 func (s *Server) mcpCreatePageChangeProposal(u *user, pageID, content, title, summary string) (string, error) {
+	return s.mcpProposeChange(u, pageID, content, title, summary, false)
+}
+
+// mcpProposeChange is the shared edit path. full answers with the whole
+// proposal (the proposals tool, whose review view reads it); otherwise the
+// caller gets the compact write outcome.
+func (s *Server) mcpProposeChange(u *user, pageID, content, title, summary string, full bool) (string, error) {
 	p, err := s.createPageChangeProposal(u, pageID, content, title, summary, "agent")
 	if err != nil {
 		return "", err
@@ -1640,7 +1693,11 @@ func (s *Server) mcpCreatePageChangeProposal(u *user, pageID, content, title, su
 			return "", applyErr
 		}
 		s.audit("agent", u.ID, u.Name+" (MCP)", "page_updated", pageID, ws, applied.Summary)
-		payload, err := s.mcpProposalPayload(applied, "Applied directly: you are an admin of this workspace. The previous version is kept as a revision.")
+		msg := "Applied directly: you are an admin of this workspace. The previous version is kept as a revision."
+		if !full {
+			return s.mcpWriteOutcomeJSON(applied, msg)
+		}
+		payload, err := s.mcpProposalPayload(applied, msg)
 		if err != nil {
 			return "", err
 		}
@@ -1648,7 +1705,11 @@ func (s *Server) mcpCreatePageChangeProposal(u *user, pageID, content, title, su
 		return string(b), err
 	}
 	s.audit("agent", u.ID, u.Name+" (MCP)", "proposal_created", pageID, ws, p.Summary)
-	payload, err := s.mcpProposalPayload(p, "Proposed revision created; awaiting human review. Canonical document remains unchanged until Publish.")
+	msg := "Proposed revision created; awaiting human review. Canonical document remains unchanged until Publish."
+	if !full {
+		return s.mcpWriteOutcomeJSON(p, msg)
+	}
+	payload, err := s.mcpProposalPayload(p, msg)
 	if err != nil {
 		return "", err
 	}
@@ -1733,7 +1794,7 @@ func (s *Server) mcpProposals(u *user, pageID, action, proposalID, markdown, tit
 		if err != nil {
 			return "", err
 		}
-		return s.mcpCreatePageChangeProposal(u, pageID, content, title, summary)
+		return s.mcpProposeChange(u, pageID, content, title, summary, true)
 	default:
 		return "", fmt.Errorf("unknown action %q — use list, get or create; publish and reject require the browser", action)
 	}

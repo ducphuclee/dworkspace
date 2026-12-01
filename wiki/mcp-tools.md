@@ -660,8 +660,19 @@ materialize as links on Publish.
 pending create proposal from the template; it does not instantiate a canonical
 page until a human publishes it.
 
-Returns `CREATED PROPOSAL awaiting human review`; structured output includes the
-proposal id, `kind: create`, `status: pending`, and a review path or URL.
+The answer is a short JSON outcome, never the document body.
+
+- **Created straight away** (you are an admin of the workspace): `status:
+  published`, and `id`, `pageId` and `path` (`/p/…`) all name the new **page**;
+  `url` is added when the instance knows its public address.
+- **Proposed** (everyone else): `CREATED PROPOSAL awaiting human review`,
+  `status: pending`, `proposalId`, and `reviewPath` (`/review/proposals/…`) with
+  `reviewUrl` when the public address is known. There is no `id` and no
+  `pageId`, because no page exists until a human publishes.
+
+Both carry `kind`, `title`, `message`, and a small `proposal` object (its id,
+status, summary, fact review and related candidates) without any content. Read
+a proposal in full, with its review view, through [proposals](#proposals).
 
 Errors: `title is required`; `parent page "…" not found`; `template "…" not
 found`; `page "…" is not a template`; the cover message above; `you are a viewer
@@ -718,8 +729,13 @@ replace creates a proposed revision and leaves the canonical page unchanged.
 `append` is the default because it is the only one of the three that cannot
 destroy anything.
 
-`replace` returns a proposal id and the message "awaiting human review". A
-human with page write permission must publish it in the browser. Until then
+`replace` from a workspace admin is applied at once (`status: published`,
+`message` "Applied directly…", the previous version kept as a revision).
+Anyone else gets `status: pending`, a `proposalId`, a `reviewPath` and the
+message "awaiting human review". Either way the answer is the same short
+outcome as [create_page](#create_page), never the document body; a title change
+through `update_page` answers the same way. A
+human with page write permission must publish a pending one in the browser. Until then
 there is no canonical update, search update, Yjs reset, webhook, or page
 updated timestamp. Publishing checks the base hash and refuses a stale
 proposal instead of overwriting a newer human edit.
@@ -1199,15 +1215,18 @@ in the signed-in human review workspace. List and get expose pending and termina
 proposal history. Publish and reject are intentionally not MCP actions: they
 require an authenticated browser session with page write permission.
 
-The `create_page` tool is the gated canonical-document creation surface. Its
+The `create_page` tool is the gated canonical-document creation surface. It
+answers with the short outcome described under [create_page](#create_page) and
+carries no review view of its own. Its
 optional `fact_review` and `related_candidates` payloads are retained in the
 create proposal: agent claims remain untrusted and `UNKNOWN`, while related
 candidates are unchecked suggestions. Only a human can confirm/edit facts and
 check, uncheck, add, or dismiss candidates; checked, still-accessible candidates
 become links on publish. Free-form workspace rules are never parsed as proof.
 
-The result includes MCP `structuredContent` and an `outputSchema`, while the
-usual text content remains available to clients that only support text. Hosts
+The `proposals` result includes MCP `structuredContent` and an `outputSchema`,
+while the usual text content remains available to clients that only support
+text. Hosts
 that implement the MCP Apps extension can render the linked
 `ui://dworkspace/proposals/document-review.html` resource inline. The server
 also exposes the resource through `resources/list` and `resources/read`, with

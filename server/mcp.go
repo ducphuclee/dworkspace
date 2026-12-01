@@ -270,14 +270,6 @@ var mcpTools = []map[string]any{
 				"related_candidates": map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "Optional related document candidates. Candidates are suggestions, never facts or automatic links."},
 			},
 			"required": []string{"title"}},
-		"outputSchema": map[string]any{
-			"type": "object", "properties": map[string]any{
-				"proposal": map[string]any{"type": "object"}, "kind": map[string]any{"type": "string"},
-				"status": map[string]any{"type": "string"}, "reviewUrl": map[string]any{"type": "string"},
-				"factReview": map[string]any{"type": "object"}, "relatedCandidates": map[string]any{"type": "array"},
-			},
-		},
-		"_meta": map[string]any{"ui": map[string]any{"resourceUri": mcpAppResourceURI, "visibility": []string{"model", "app"}}},
 	},
 	{
 		"name": "update_page",
@@ -960,7 +952,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			rpcResult(w, req.ID, textResult(err.Error(), true))
 			return
 		}
-		if params.Name == "proposals" || params.Name == "create_page" {
+		if params.Name == "proposals" {
 			var value any
 			if json.Unmarshal([]byte(result), &value) == nil {
 				if structured, ok := value.(map[string]any); ok {
@@ -1377,24 +1369,14 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 					return "", err
 				}
 				s.audit("agent", u.ID, u.Name+" (MCP)", "create_page", p.PageID, workspaceID, p.ProposedTitle)
-				payload, err := s.mcpProposalPayload(p, "Page created directly: you are an admin of this workspace.")
-				if err != nil {
-					return "", err
-				}
-				b, err := json.Marshal(payload)
-				return string(b), err
+				return s.mcpWriteOutcomeJSON(p, "Page created directly: you are an admin of this workspace.")
 			}
 			p, err := s.createPageProposal(u, input)
 			if err != nil {
 				return "", err
 			}
 			s.audit("agent", u.ID, u.Name+" (MCP)", "proposal_created", "", workspaceID, p.ID+": "+p.Summary)
-			payload, err := s.mcpProposalPayload(p, "CREATED PROPOSAL awaiting human review. No canonical page exists until Publish.")
-			if err != nil {
-				return "", err
-			}
-			b, err := json.Marshal(payload)
-			return string(b), err
+			return s.mcpWriteOutcomeJSON(p, "CREATED PROPOSAL awaiting human review. No canonical page exists until Publish.")
 		case "update_page":
 			// Moving and favouriting are metadata changes and used to be tools of
 			// their own. Order matters: move first, so a failed move does not leave

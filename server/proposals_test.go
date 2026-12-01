@@ -1014,48 +1014,60 @@ func TestProposalToolAdvertisesStructuredOutputContract(t *testing.T) {
 	}
 }
 
-func TestMCPCreatePageReturnsStructuredProposalAndReviewLinkContract(t *testing.T) {
+// A gated create answers with a short outcome: the proposal it opened and where
+// to review it. No document body, no canonical page id (none exists yet), and
+// no review view attached to create_page any more; reading a proposal in full,
+// with its review view, is the proposals tool's job.
+func TestMCPCreatePageReturnsCompactProposalOutcome(t *testing.T) {
 	s := testServer(t)
 	uid, _ := signedIn(t, s, "proposal-mcp-create@example.test")
 	ws := s.firstWorkspaceOf(t, uid)
 	s.demoteToMember(t, ws, uid)
 	token := proposalMCPToken(t, s, uid)
-	rec := mcpRequest(t, s, token, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_page","arguments":{"title":"MCP create","workspace_id":"`+ws+`","markdown":"draft"}}}`)
+	rec := mcpRequest(t, s, token, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_page","arguments":{"title":"MCP create","workspace_id":"`+ws+`","markdown":"draft body text"}}}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("MCP create_page: %d %s", rec.Code, rec.Body.String())
 	}
-	var envelope struct {
-		Result struct {
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-			Structured map[string]any `json:"structuredContent"`
-		} `json:"result"`
+	result := mcpResult(t, rec)
+	if _, has := result["structuredContent"]; has {
+		t.Fatalf("create_page still returns structured proposal content: %#v", result["structuredContent"])
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
-		t.Fatal(err)
+	text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "CREATED PROPOSAL") || !strings.Contains(text, "awaiting human review") {
+		t.Fatalf("gated create did not describe the gate: %s", text)
 	}
-	proposal, ok := envelope.Result.Structured["proposal"].(map[string]any)
-	if !ok || proposal["kind"] != proposalKindCreate || proposal["status"] != proposalStatusPending {
-		t.Fatalf("structured create proposal = %#v", envelope.Result.Structured)
+	if strings.Contains(text, "draft body text") || strings.Contains(text, "proposedContent") || strings.Contains(text, `"canonical":`) {
+		t.Fatalf("gated create answered with a document body: %s", text)
 	}
-	if pageID, ok := envelope.Result.Structured["pageId"].(string); !ok || pageID != "" {
-		t.Fatalf("create proposal exposed a canonical page id: %#v", envelope.Result.Structured["pageId"])
+	var out struct {
+		ID         string `json:"id"`
+		PageID     string `json:"pageId"`
+		ProposalID string `json:"proposalId"`
+		Kind       string `json:"kind"`
+		Status     string `json:"status"`
+		ReviewPath string `json:"reviewPath"`
 	}
-	if len(envelope.Result.Content) != 1 || !strings.Contains(envelope.Result.Content[0].Text, "CREATED PROPOSAL") || !strings.Contains(envelope.Result.Content[0].Text, "awaiting human review") {
-		t.Fatalf("MCP text fallback = %#v", envelope.Result.Content)
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("decode outcome: %v (%s)", err, text)
 	}
-
+	if out.ID != "" || out.PageID != "" {
+		t.Fatalf("gated create exposed a page id although no page exists: %+v", out)
+	}
+	if out.ProposalID == "" || out.Kind != proposalKindCreate || out.Status != proposalStatusPending || out.ReviewPath != "/review/proposals/"+out.ProposalID {
+		t.Fatalf("gated create outcome = %+v", out)
+	}
 	for _, candidate := range mcpTools {
-		if candidate["name"] == "create_page" {
-			if candidate["_meta"] == nil || candidate["outputSchema"] == nil {
-				t.Fatalf("create_page Apps contract = %#v", candidate)
+		switch candidate["name"] {
+		case "create_page":
+			if candidate["_meta"] != nil || candidate["outputSchema"] != nil {
+				t.Fatalf("create_page still carries the proposal review view: %#v", candidate)
 			}
-		}
-		if candidate["name"] == "proposals" {
+		case "proposals":
+			if candidate["_meta"] == nil || candidate["outputSchema"] == nil {
+				t.Fatalf("proposals lost its review view: %#v", candidate)
+			}
 			schema := candidate["inputSchema"].(map[string]any)
-			required := schema["required"].([]string)
-			if len(required) != 0 {
+			if required := schema["required"].([]string); len(required) != 0 {
 				t.Fatalf("proposals still requires page_id for list/get contract: %#v", required)
 			}
 		}
@@ -1109,17 +1121,24 @@ func TestWorkspaceAdminCreatePageBypassesReviewAndIndexesImmediately(t *testing.
 
 	// Then
 	result := mcpResult(t, rec)
-	structured, ok := result["structuredContent"].(map[string]any)
-	if !ok {
-		t.Fatalf("admin create_page result had no structuredContent: %#v", result)
+	content := result["content"].([]any)[0].(map[string]any)["text"].(string)
+	var out struct {
+		ID     string `json:"id"`
+		PageID string `json:"pageId"`
+		Status string `json:"status"`
+		Path   string `json:"path"`
 	}
-	proposal, ok := structured["proposal"].(map[string]any)
-	if !ok || proposal["kind"] != proposalKindCreate || proposal["status"] != proposalStatusPublished {
-		t.Fatalf("admin create proposal = %#v", proposal)
+	if err := json.Unmarshal([]byte(content), &out); err != nil {
+		t.Fatalf("decode outcome: %v (%s)", err, content)
 	}
-	pageID, _ := structured["pageId"].(string)
-	if pageID == "" {
-		t.Fatalf("admin create_page did not return a canonical page id: %#v", structured)
+	// "id" is the PAGE: the call used to answer with the proposal row's id here,
+	// which an agent then could not open.
+	pageID := out.ID
+	if pageID == "" || out.PageID != pageID || out.Status != proposalStatusPublished || out.Path != "/p/"+pageID {
+		t.Fatalf("admin create_page outcome = %+v", out)
+	}
+	if strings.Contains(content, "admin draft") || strings.Contains(content, `"canonical":`) {
+		t.Fatalf("admin create_page answered with the document body: %s", content)
 	}
 	var title string
 	if err := s.db.QueryRow(`SELECT title FROM pages WHERE id = ?`, pageID).Scan(&title); err != nil || title != "Admin-created page" {
@@ -1129,7 +1148,6 @@ func TestWorkspaceAdminCreatePageBypassesReviewAndIndexesImmediately(t *testing.
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pages_fts WHERE id = ?`, pageID).Scan(&indexed); err != nil || indexed != 1 {
 		t.Fatalf("admin create_page did not index the page immediately: %d, %v", indexed, err)
 	}
-	content := result["content"].([]any)[0].(map[string]any)["text"].(string)
 	if !strings.Contains(content, "you are an admin of this workspace") || strings.Contains(content, "awaiting human review") {
 		t.Fatalf("admin create_page message did not describe the bypass: %s", content)
 	}

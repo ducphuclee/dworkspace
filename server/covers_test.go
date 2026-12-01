@@ -1,7 +1,6 @@
 package server
 
 import (
-	"database/sql"
 	"encoding/json"
 	"os"
 	"regexp"
@@ -123,39 +122,33 @@ func TestCreatePageSetsCoverTagsAndDescription(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create_page: %v", err)
 	}
+	// The caller is an admin of the workspace, so the page exists straight away
+	// and "id" is that page, not the proposal row the create went through.
 	var payload struct {
-		ID string `json:"id"`
+		ID     string `json:"id"`
+		Status string `json:"status"`
 	}
 	if err := json.Unmarshal([]byte(out), &payload); err != nil {
-		t.Fatalf("decode proposal: %v", err)
+		t.Fatalf("decode answer: %v", err)
 	}
 	id := payload.ID
-	if id == "" {
-		t.Fatalf("no proposal id in %q", out)
+	if id == "" || payload.Status != proposalStatusPublished {
+		t.Fatalf("admin create_page did not answer with the new page: %q", out)
 	}
 	var cover, desc, tags string
 	if err := s.db.QueryRow(`SELECT cover, description, tags FROM pages WHERE id = ?`, id).Scan(&cover, &desc, &tags); err != nil {
-		if err != sql.ErrNoRows {
-			t.Fatalf("read back: %v", err)
-		}
-	} else {
-		t.Fatalf("create_page created a canonical page before human publish")
+		t.Fatalf("the returned id is not a page: %v", err)
 	}
-	if !strings.Contains(out, `"cover":"gradient:`) {
+	if !strings.HasPrefix(cover, "gradient:") {
 		t.Errorf("cover not stored: %q", cover)
 	}
-	proposal, err := s.proposalByIDAny(id)
-	if err != nil {
-		t.Fatalf("read proposal: %v", err)
-	}
-	if proposal.ProposedDesc != "How we work." {
+	if desc != "How we work." {
 		t.Errorf("description not stored: %q", desc)
 	}
 	// Tags go through the same normalisation as everywhere else. That does NOT
 	// lower-case them — the spelling somebody chose is kept, and tagSuggest.ts
 	// is what stops near-duplicates in the interface. What it does do: strip a
 	// leading '#', join whitespace with '-', and drop repeats case-insensitively.
-	tags = strings.Join(proposal.ProposedTags, ",")
 	if strings.Contains(tags, "#") {
 		t.Errorf("leading # not stripped: %q", tags)
 	}

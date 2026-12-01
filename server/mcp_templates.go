@@ -118,24 +118,14 @@ func (s *Server) mcpCreateFromTemplate(u *user, templateID, title string) (strin
 			return "", err
 		}
 		s.audit("agent", u.ID, u.Name+" (MCP)", "create_page", created.PageID, p.WorkspaceID, title)
-		payload, err := s.mcpProposalPayload(created, "Page created from template directly: you are an admin of this workspace.")
-		if err != nil {
-			return "", err
-		}
-		b, err := json.Marshal(payload)
-		return string(b), err
+		return s.mcpWriteOutcomeJSON(created, "Page created from template directly: you are an admin of this workspace.")
 	}
 	proposal, err := s.createPageProposal(u, input)
 	if err != nil {
 		return "", err
 	}
 	s.audit("agent", u.ID, u.Name+" (MCP)", "proposal_created", "", p.WorkspaceID, proposal.ID+": "+proposal.Summary)
-	payload, err := s.mcpProposalPayload(proposal, "CREATED PROPOSAL awaiting human review. No canonical page exists until Publish.")
-	if err != nil {
-		return "", err
-	}
-	b, err := json.Marshal(payload)
-	return string(b), err
+	return s.mcpWriteOutcomeJSON(proposal, "CREATED PROPOSAL awaiting human review. No canonical page exists until Publish.")
 }
 
 // mcpSaveAsTemplate snapshots a page into a template, leaving the page itself

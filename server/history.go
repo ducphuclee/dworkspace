@@ -222,7 +222,30 @@ func (s *Server) handleCreateComment(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "comment is too long")
 		return
 	}
-	id, err := s.createComment(pageID, body.BlockID, u.ID, u.Name, strings.TrimSpace(body.Body))
+	anchor := ""
+	var gen *int64
+	if len(body.Anchor) > 0 && string(body.Anchor) != "null" {
+		var a struct {
+			Gen   *int64          `json:"gen"`
+			Quote string          `json:"quote"`
+			From  json.RawMessage `json:"from"`
+			To    json.RawMessage `json:"to"`
+		}
+		if len(body.Anchor) > 32000 || json.Unmarshal(body.Anchor, &a) != nil || a.Gen == nil || *a.Gen < 0 || *a.Gen > 1<<53-1 || strings.TrimSpace(a.Quote) == "" || len([]rune(a.Quote)) > 2000 || !validCommentPosition(a.From) || !validCommentPosition(a.To) {
+			httpError(w, 400, "invalid comment anchor")
+			return
+		}
+		gen, anchor = a.Gen, string(body.Anchor)
+	}
+	agent, label := "", ""
+	if u.TokenKind != "" {
+		agent, label = commentAgent(body.Agent, body.Label)
+	}
+	id, err := s.createComment(pageID, body.BlockID, u.ID, u.Name, strings.TrimSpace(body.Body), agent, label, anchor, gen)
+	if err == errCommentAnchorStale {
+		httpErrorCode(w, 409, "comment_anchor_stale", "The page changed. Select the text again.")
+		return
+	}
 	if err != nil {
 		httpError(w, 500, err.Error())
 		return

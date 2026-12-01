@@ -98,7 +98,8 @@ func (s *Server) mcpComments(u *user, pageID, action, body, blockID, commentID, 
 		if strings.TrimSpace(body) == "" {
 			return "", fmt.Errorf("body is required for action=add")
 		}
-		id, err := s.createComment(pageID, blockID, u.ID, u.Name, strings.TrimSpace(body))
+		agent, label := commentAgent(agent, label)
+		id, err := s.createComment(pageID, blockID, u.ID, u.Name, strings.TrimSpace(body), agent, label, "", nil)
 		if err != nil {
 			return "", err
 		}

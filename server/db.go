@@ -704,6 +704,9 @@ func openDB(path string) (*sql.DB, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	if err := ensureColumn(db, "comments", "anchor", `anchor TEXT NOT NULL DEFAULT ''`); err != nil {
+		return nil, fmt.Errorf("migrate comments.anchor: %w", err)
+	}
 	// Creates them only on a fresh database; an existing one is reshaped by
 	// migrateSearchIndex, which drops these two and runs the same DDL again.
 	if _, err := db.Exec(searchTablesDDL); err != nil {

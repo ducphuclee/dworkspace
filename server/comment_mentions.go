@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"regexp"
 )
 
@@ -37,11 +38,22 @@ func extractCommentMentionIDs(body string) []string {
 // both the REST handler and the MCP "comments" tool, so an agent adding a
 // comment over MCP notifies a mentioned person exactly like a human typing in
 // the panel does, rather than the two paths quietly drifting apart.
-func (s *Server) createComment(pageID, blockID, authorID, authorName, body string) (string, error) {
+var errCommentAnchorStale = errors.New("comment anchor stale")
+
+func (s *Server) createComment(pageID, blockID, authorID, authorName, body, agent, label, anchor string, gen *int64) (string, error) {
 	id := newID()
-	if _, err := s.db.Exec(`INSERT INTO comments (id, page_id, block_id, author_id, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		id, pageID, blockID, authorID, authorName, body, now()); err != nil {
+	result, err := s.db.Exec(`INSERT INTO comments (id, page_id, block_id, author_id, author_name, body, created_at, agent, agent_label, anchor)
+		SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ? FROM pages WHERE id = ? AND (? IS NULL OR doc_gen = ?)`,
+		id, blockID, authorID, authorName, body, now(), agent, label, anchor, pageID, gen, gen)
+	if err != nil {
 		return "", err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", errCommentAnchorStale
 	}
 	s.recordCommentMentions(id, pageID, blockID, authorID, body)
 	return id, nil

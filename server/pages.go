@@ -412,9 +412,7 @@ func (s *Server) handleCreatePage(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "title is too long")
 		return
 	}
-	if body.Type != "collection" {
-		body.Type = "doc"
-	}
+	body.Type = normalizePageType(body.Type)
 	props := "{}"
 	if len(body.Props) > 0 && json.Valid(body.Props) {
 		props = string(body.Props)
@@ -467,11 +465,9 @@ func (s *Server) handleCreatePage(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 500, err.Error())
 		return
 	}
-	if body.Type == "collection" {
-		if err := s.createDefaultCollection(id); err != nil {
-			httpError(w, 500, err.Error())
-			return
-		}
+	if err := s.initPageType(body.Type, id); err != nil {
+		httpError(w, 500, err.Error())
+		return
 	}
 	if err := s.reindexPage(id); err != nil {
 		httpError(w, 500, err.Error())

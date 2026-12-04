@@ -98,6 +98,17 @@ CREATE TABLE IF NOT EXISTS collections (
 	schema TEXT NOT NULL DEFAULT '[]',
 	views TEXT NOT NULL DEFAULT '[]'
 );
+-- A dashboard page's configuration: which widgets, how they are laid out and
+-- what each one asks of which collection. Never a copy of the data — every
+-- number is computed when it is read, for whoever reads it.
+CREATE TABLE IF NOT EXISTS dashboards (
+	page_id TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
+	layout TEXT NOT NULL DEFAULT '{}',
+	widgets TEXT NOT NULL DEFAULT '[]',
+	variables TEXT NOT NULL DEFAULT '{}',
+	config_version INTEGER NOT NULL DEFAULT 1,
+	updated_at TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS yjs_state (
 	page_id TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
 	snapshot BLOB,

@@ -285,6 +285,9 @@ func New(dataDir string, dist fs.FS) (*Server, error) {
 
 	m.HandleFunc("GET /api/collections/{id}", s.auth(s.handleGetCollection))
 	m.HandleFunc("PUT /api/collections/{id}", s.auth(s.handlePutCollection))
+	m.HandleFunc("GET /api/dashboards/{id}", s.auth(s.handleGetDashboard))
+	m.HandleFunc("PUT /api/dashboards/{id}", s.auth(s.handlePutDashboard))
+	m.HandleFunc("POST /api/dashboards/{id}/query", s.auth(s.handleDashboardQuery))
 	m.HandleFunc("GET /api/collections/{id}/rows", s.auth(s.handleCollectionRows))
 
 	m.HandleFunc("GET /api/favorites", s.auth(s.handleListFavorites))

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import type { DashboardWidget, PropDef, WidgetResult } from '../../types';
 import { t } from '../../i18n';
 import { formatNumber } from '../../format';
@@ -16,8 +17,13 @@ import {
 } from '../chartData';
 import type { ChartPoint } from '../chartData';
 
-// Used until the body has been measured, and whenever it measures empty.
+// Used only where ResizeObserver does not exist, and the box cannot be measured.
 const FALLBACK = { w: 400, h: 200 };
+
+interface BoxSize {
+  w: number;
+  h: number;
+}
 
 // Room for the axis labels around the plot area, in viewBox units.
 const TOP = 8;
@@ -32,18 +38,36 @@ const BAR_SHARE = 0.62;
 const PIE_STACK_W = 380;
 
 /** Measure the chart box so the viewBox has the same aspect ratio as the
- *  real box: the drawing then scales without distortion. */
+ *  real box: the drawing then scales without distortion.
+ *
+ *  The size is null until the box is measured. The first measure runs in a
+ *  layout effect, which React completes before the browser paints, so the chart
+ *  is drawn once at the real size. Later changes come from a ResizeObserver;
+ *  its callback also runs before paint, and flushSync applies the new size in
+ *  that same frame rather than on a later render. */
 function useBoxSize() {
   const ref = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState(FALLBACK);
-  useEffect(() => {
+  const [size, setSize] = useState<BoxSize | null>(null);
+  useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (!el) return;
+    // A zero-size box (hidden, or not yet laid out) is not a size; keep waiting.
+    const apply = (w: number, h: number): boolean => {
+      if (w <= 0 || h <= 0) return false;
+      setSize((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }));
+      return true;
+    };
+    const rect = el.getBoundingClientRect();
+    const measured = apply(Math.round(rect.width), Math.round(rect.height));
+    if (typeof ResizeObserver === 'undefined') {
+      if (!measured) setSize(FALLBACK);
+      return;
+    }
     const ro = new ResizeObserver(([entry]) => {
-      const w = Math.round(entry.contentRect.width);
-      const h = Math.round(entry.contentRect.height);
-      if (w <= 0 || h <= 0) return;
-      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      const { width, height } = entry.contentRect;
+      flushSync(() => {
+        apply(Math.round(width), Math.round(height));
+      });
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -294,11 +318,14 @@ export default function ChartWidget({
   const points = result ? toPoints(result.groups ?? [], prop, people) : [];
   const total = points.reduce((s, p) => s + Math.max(0, p.value), 0);
   const label = widget.title || WIDGETS[widget.type].label();
-  const bars = widget.type === 'bar' && points.length > 0 ? barLayout(points, size.w, size.h) : null;
+  const bars = widget.type === 'bar' && size && points.length > 0 ? barLayout(points, size.w, size.h) : null;
   const shown = bars ? bars.shown : points;
 
   let body: ReactNode;
-  if (!result) {
+  if (!size) {
+    // Not measured yet: the empty box is painted, and the layout effect fills it.
+    body = null;
+  } else if (!result) {
     body = <div className="dash-skeleton" />;
   } else if (points.length === 0 || (widget.type === 'pie' && total <= 0)) {
     body = <div className="dash-empty">{t('No data')}</div>;

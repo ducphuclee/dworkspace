@@ -11,18 +11,20 @@ export interface ChartPoint {
   color: string;
 }
 
-// Eight colours that stay readable on both the light and the dark card. The
-// first is the accent green, so a single-series chart looks like the rest of
-// the app.
+// Eight theme colours (--chart-1 … --chart-8, defined per theme in
+// dashboard.css) that stay readable on both the light and the dark card. The
+// first is the accent, so a single-series chart looks like the rest of the app.
+// These are CSS variables, so consumers must use them as colour strings only
+// (fill, background), never parse them as hex.
 export const PALETTE: string[] = [
-  '#2f7d4f',
-  '#3b78c4',
-  '#c8861a',
-  '#8b5cd6',
-  '#c4554d',
-  '#2a9d99',
-  '#c0508a',
-  '#7a8291',
+  'var(--chart-1)',
+  'var(--chart-2)',
+  'var(--chart-3)',
+  'var(--chart-4)',
+  'var(--chart-5)',
+  'var(--chart-6)',
+  'var(--chart-7)',
+  'var(--chart-8)',
 ];
 
 /** A date bucket key as a label: 'YYYY-MM' as a month, 'YYYY-MM-DD' as a day,

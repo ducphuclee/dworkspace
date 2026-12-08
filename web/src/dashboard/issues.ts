@@ -44,6 +44,13 @@ export function dashboardIssueText(
       return t('Two widgets share the same ID.');
     case 'too_many_widgets':
       return t('A dashboard can hold at most {max} widgets.', { max });
+    case 'position_incomplete':
+      return t('Set both the column and the row for this widget, or neither.');
+    case 'position_out_of_bounds':
+      // One code for both axes: the column's largest value is 11 at most, the row's is 1000.
+      return Number(params?.max) > 12
+        ? t('The row must be between 0 and {max}.', { max })
+        : t('The column must be between 0 and {max} for this width.', { max });
 
     // ---- query shape ----
     case 'aggregate_unknown':

@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { ChevronDown, Plus, X } from 'lucide-react';
 import Portal from '../components/Portal';
+import './picker.css';
 import { t } from '../i18n';
 import { moveItem } from './layout';
 
@@ -34,6 +35,7 @@ interface PopupProps {
   selected: string | null;
   ariaLabel: string;
   searchPlaceholder: string;
+  searchable: boolean;
   onPick: (value: string) => void;
   /** restoreFocus: true when closing by keyboard, so focus goes back to the button. */
   onClose: (restoreFocus: boolean) => void;
@@ -41,7 +43,9 @@ interface PopupProps {
 
 // The searchable list shared by Picker and MultiPicker. Portaled, placed under
 // its anchor (flipped above when there is no room; a bottom sheet under 640px).
-function Popup({ anchor, options, selected, ariaLabel, searchPlaceholder, onPick, onClose }: PopupProps) {
+// Without a search field the list root takes focus instead, so the keys still
+// reach onKey.
+function Popup({ anchor, options, selected, ariaLabel, searchPlaceholder, searchable, onPick, onClose }: PopupProps) {
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -81,8 +85,9 @@ function Popup({ anchor, options, selected, ariaLabel, searchPlaceholder, onPick
   }, [anchor]);
 
   useEffect(() => {
-    searchRef.current?.focus();
-  }, []);
+    if (searchable) searchRef.current?.focus();
+    else rootRef.current?.focus();
+  }, [searchable]);
 
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>('.dpick-item.active')?.scrollIntoView({ block: 'nearest' });
@@ -122,23 +127,25 @@ function Popup({ anchor, options, selected, ariaLabel, searchPlaceholder, onPick
 
   return (
     <Portal>
-      <div ref={rootRef} className="dpick-pop" style={pos} onKeyDown={onKey}>
-        <input
-          ref={searchRef}
-          className="dpick-search"
-          type="text"
-          placeholder={searchPlaceholder}
-          aria-label={ariaLabel}
-          aria-controls={listId}
-          aria-autocomplete="list"
-          autoComplete="off"
-          spellCheck={false}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-          }}
-        />
+      <div ref={rootRef} className="dpick-pop" style={pos} onKeyDown={onKey} tabIndex={-1}>
+        {searchable && (
+          <input
+            ref={searchRef}
+            className="dpick-search"
+            type="text"
+            placeholder={searchPlaceholder}
+            aria-label={ariaLabel}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActive(0);
+            }}
+          />
+        )}
         <div ref={listRef} id={listId} role="listbox" aria-label={ariaLabel} className="dpick-list">
           {shown.map((o, i) => {
             const on = o.value === selected;
@@ -172,8 +179,10 @@ export function Picker({
   placeholder,
   ariaLabel,
   searchPlaceholder,
+  searchable = true,
   clearLabel,
   disabled,
+  className,
 }: {
   value: string;
   items: PickerItem[];
@@ -181,8 +190,12 @@ export function Picker({
   placeholder: string;
   ariaLabel: string;
   searchPlaceholder?: string;
+  /** Default true. Pass false for short fixed lists (e.g. operators). */
+  searchable?: boolean;
   clearLabel?: string;
   disabled?: boolean;
+  /** Added to the root .dpick element, for the caller's own layout hooks. */
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -198,7 +211,7 @@ export function Picker({
   };
 
   return (
-    <div className="dpick">
+    <div className={'dpick' + (className ? ' ' + className : '')}>
       <button
         ref={btnRef}
         type="button"
@@ -226,6 +239,7 @@ export function Picker({
           selected={value}
           ariaLabel={ariaLabel}
           searchPlaceholder={searchPlaceholder ?? t('Search…')}
+          searchable={searchable}
           onPick={(v) => {
             onChange(v);
             close(true);
@@ -386,6 +400,7 @@ export function MultiPicker({
           selected={null}
           ariaLabel={ariaLabel}
           searchPlaceholder={t('Search…')}
+          searchable
           onPick={(v) => {
             onChange([...values, v]);
             setOpen(false);

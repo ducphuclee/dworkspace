@@ -1,0 +1,295 @@
+/* Searchable pickers (Picker, MultiPicker, Segmented in Picker.tsx). Shared by
+   the dashboard panel and the filter popover of collection views, so they live
+   with the component rather than in dashboard.css. */
+
+.dpick-btn,
+.dpick-search {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm, 7px);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.dpick-btn:focus-visible,
+.dpick-search:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: none;
+}
+
+.dpick-search::placeholder {
+  color: var(--muted);
+}
+
+
+.dpick {
+  position: relative;
+  min-width: 0;
+}
+
+.dpick-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dpick-btn:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+.dpick-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.dpick-btn > svg:last-child {
+  flex: none;
+  color: var(--muted);
+}
+
+.dpick-btn-label,
+.dpick-placeholder {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dpick-placeholder {
+  color: var(--muted);
+}
+
+.dpick-item-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.dpick-pop {
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 240px;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 10px);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.dpick-search {
+  flex: none;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13.5px;
+}
+
+.dpick-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dpick-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.dpick-item > span:not(.dpick-item-icon):not(.dpick-item-hint) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dpick-item.active {
+  background: var(--hover);
+}
+
+.dpick-item.selected {
+  font-weight: 600;
+}
+
+.dpick-item.selected .dpick-item-icon {
+  color: var(--accent);
+}
+
+.dpick-item-hint {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dpick-empty {
+  padding: 10px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.dpick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dpick-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--hover);
+  font-size: 13px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.dpick-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.dpick-chip.dragging {
+  opacity: 0.5;
+}
+
+.dpick-chip.drop-before {
+  box-shadow: -4px 0 0 -1px var(--accent);
+}
+
+.dpick-chip.drop-after {
+  box-shadow: 4px 0 0 -1px var(--accent);
+}
+
+.dpick-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.dpick-chip-x:hover {
+  background: var(--active);
+  color: var(--fg);
+}
+
+.dpick-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dpick-add:hover {
+  border-color: var(--muted);
+  color: var(--fg);
+}
+
+/* Segmented control */
+.dseg {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.dseg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dseg-btn:hover {
+  color: var(--fg);
+}
+
+.dseg-btn.on {
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.dseg-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+
+/* Inside the filter popover of a collection view: the smaller size of the
+   controls around them. */
+.fs-popover .dpick-btn,
+.fs-popover .dseg-btn {
+  font-size: 13px;
+}
+
+.fs-popover .dpick-btn {
+  height: 30px;
+  padding: 0 8px;
+}
+
+.fs-row > .dpick,
+.fs-filter-head > .dpick {
+  flex: 1 1 0;
+  min-width: 7ch;
+}
+
+.fs-filter-head > .dpick.fs-op {
+  flex: 0 1 auto;
+  min-width: 9ch;
+}

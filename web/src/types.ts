@@ -414,6 +414,8 @@ export interface DashboardWidget {
   title: string;
   w: number; // 1..12 columns
   h: number; // 1..12 rows of 80px
+  x?: number; // column the widget starts at, 0..12-w; set with y or not at all
+  y?: number; // row the widget starts at, 0..1000; set with x or not at all
   source?: string;
   query?: WidgetQuery;
   text?: string;

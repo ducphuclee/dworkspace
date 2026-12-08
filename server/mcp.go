@@ -559,7 +559,7 @@ var mcpTools = []map[string]any{
 		"annotations": overwrites,
 		"description": "Replace a dashboard's widgets with the list you send — the WHOLE list, not a patch — and its layout when you pass one. " +
 			"Each widget: id (1-64 letters, digits, _ or -, unique on the dashboard); type (metric | bar | line | pie | table | text); title (up to 200 characters); " +
-			"w (column span 1-12, default 4); h (row span 1-12, default 2); source (the id of a collection you can read — required for every type but text); " +
+			"w (column span 1-12, default 4); h (row span 1-12, default 2); x and y (send both or neither: the position on the 12-column grid, x 0 to 12-w, y 0 to 1000; a widget without x and y is placed automatically, and the layout is compacted upward); source (the id of a collection you can read — required for every type but text); " +
 			"query (not for text): aggregate (count | sum | avg | min | max, default count), property (the number property sum/avg/min/max add up), " +
 			"groupBy (the property a bar, line or pie groups by — required there, not allowed on metric or table), bucket (day | month | year, for a date groupBy), " +
 			"filters (conditions ANDed), filterGroups (OR-ed groups of AND-ed conditions), sort (groups: value_desc | value_asc | key_asc | key_desc; table: property:asc or property:desc), " +
@@ -578,6 +578,8 @@ var mcpTools = []map[string]any{
 						"title":  map[string]any{"type": "string"},
 						"w":      map[string]any{"type": "integer", "description": "Column span 1-12, default 4"},
 						"h":      map[string]any{"type": "integer", "description": "Row span 1-12, default 2"},
+						"x":      map[string]any{"type": "integer", "description": "Column the widget starts at, 0 to 12-w. Send with y, or neither: a widget without x and y is placed automatically, and the layout is compacted upward"},
+						"y":      map[string]any{"type": "integer", "description": "Row the widget starts at, 0 to 1000. Send with x, or neither"},
 						"source": map[string]any{"type": "string", "description": "Collection page id. Required except for text."},
 						"query": map[string]any{"type": "object", "properties": map[string]any{
 							"aggregate":    map[string]any{"type": "string", "description": "count (default) | sum | avg | min | max"},

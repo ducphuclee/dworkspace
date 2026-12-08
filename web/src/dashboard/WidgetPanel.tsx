@@ -95,7 +95,7 @@ function sortDir(sort: string | undefined): 'asc' | 'desc' {
 // a previous type must not travel with the save. Groups with no conditions are
 // dropped here, so an emptied group never reaches the server.
 function forType(w: DashboardWidget): DashboardWidget {
-  if (w.type === 'text') return { id: w.id, type: w.type, title: w.title, w: w.w, h: w.h, text: w.text ?? '' };
+  if (w.type === 'text') return { id: w.id, type: w.type, title: w.title, w: w.w, h: w.h, x: w.x, y: w.y, text: w.text ?? '' };
   const q = w.query ?? DEFAULT_QUERY;
   const chart = isChart(w.type);
   const table = w.type === 'table';
@@ -179,20 +179,28 @@ function FilterRow({
   let valueControl: ReactNode;
   if (prop?.type === 'select' || prop?.type === 'multiselect') {
     valueControl = (
-      <select aria-label={t('Value')} value={f.value} onChange={(e) => onChange({ value: e.target.value })}>
-        <option value="">{t('Choose a value')}</option>
-        {(prop.options ?? []).map((o) => (
-          <option key={o.id} value={o.id}>{o.name}</option>
-        ))}
-      </select>
+      <Picker
+        ariaLabel={t('Value')}
+        placeholder={t('Choose a value')}
+        clearLabel={t('Choose a value')}
+        value={f.value}
+        items={(prop.options ?? []).map((o) => ({ value: o.id, label: o.name }))}
+        onChange={(v) => onChange({ value: v })}
+      />
     );
   } else if (prop?.type === 'checkbox') {
     valueControl = (
-      <select aria-label={t('Value')} value={f.value} onChange={(e) => onChange({ value: e.target.value })}>
-        <option value="">{t('Choose a value')}</option>
-        <option value="true">{t('Checked')}</option>
-        <option value="false">{t('Unchecked')}</option>
-      </select>
+      <Picker
+        ariaLabel={t('Value')}
+        placeholder={t('Choose a value')}
+        clearLabel={t('Choose a value')}
+        value={f.value}
+        items={[
+          { value: 'true', label: t('Checked') },
+          { value: 'false', label: t('Unchecked') },
+        ]}
+        onChange={(v) => onChange({ value: v })}
+      />
     );
   } else {
     valueControl = (
@@ -204,23 +212,25 @@ function FilterRow({
   return (
     <div className="dash-editor-row">
       <div className="dash-editor-field">
-        <select aria-label={t('Property')} value={f.property} onChange={(e) => onChange({ property: e.target.value, value: '' })}>
-          <option value="">{t('Choose a property')}</option>
-          {schema.map((p) => (
-            <option key={p.id} value={p.id}>{p.name || p.id}</option>
-          ))}
-        </select>
+        <Picker
+          ariaLabel={t('Property')}
+          placeholder={t('Choose a property')}
+          clearLabel={t('Choose a property')}
+          searchPlaceholder={t('Search properties…')}
+          value={f.property}
+          items={toItems(schema)}
+          onChange={(v) => onChange({ property: v, value: '' })}
+        />
       </div>
       <div className="dash-editor-field">
-        <select
-          aria-label={t('Condition')}
+        <Picker
+          ariaLabel={t('Condition')}
+          placeholder={t('Condition')}
+          searchable={false}
           value={f.op ?? 'is'}
-          onChange={(e) => onChange({ op: e.target.value as FilterOp })}
-        >
-          {FILTER_OPS.map((o) => (
-            <option key={o.op} value={o.op}>{o.label()}</option>
-          ))}
-        </select>
+          items={FILTER_OPS.map((o) => ({ value: o.op, label: o.label() }))}
+          onChange={(v) => onChange({ op: v as FilterOp })}
+        />
       </div>
       {!NO_VALUE_OPS.includes(f.op ?? 'is') && <div className="dash-editor-field">{valueControl}</div>}
       <button className="dash-icon-btn" title={removeLabel} aria-label={removeLabel} onClick={onRemove}>
@@ -355,11 +365,11 @@ export default function WidgetPanel(props: {
   const changeType = (type: WidgetType) => {
     if (w.type === type) return;
     if (type === 'text') {
-      emit({ id: w.id, type, title: w.title, w: w.w, h: w.h, text: '' });
+      emit({ id: w.id, type, title: w.title, w: w.w, h: w.h, x: w.x, y: w.y, text: '' });
       return;
     }
     if (w.type === 'text') {
-      emit({ id: w.id, type, title: w.title, w: w.w, h: w.h, query: { ...DEFAULT_QUERY } });
+      emit({ id: w.id, type, title: w.title, w: w.w, h: w.h, x: w.x, y: w.y, query: { ...DEFAULT_QUERY } });
       return;
     }
     emit({ ...w, type });

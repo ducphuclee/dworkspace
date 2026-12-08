@@ -133,6 +133,8 @@ try {
       options: [{ id: 'todo', name: 'To do', color: '#c4554d' }],
     };
     const pal = cd.PALETTE;
+    check('PALETTE: eight theme chart variables',
+      pal.join(','), Array.from({ length: 8 }, (_, i) => `var(--chart-${i + 1})`).join(','));
     const [known] = cd.toPoints([{ key: 'todo', value: 3, count: 3 }], selectProp);
     check('toPoints: select option label', known.label, 'To do');
     check('toPoints: select option colour', known.color, '#c4554d');
@@ -375,6 +377,97 @@ try {
 
     check('rowHeightPx: one row unit is 72', lay.rowHeightPx(1), 72);
     check('rowHeightPx: four rows is 4*72+3*12', lay.rowHeightPx(4), 4 * 72 + 3 * 12);
+
+    // ---- free placement: compact, moveBox, resizeBox, resolveLayout, readingOrder, cellAt ----
+    const bx = (id, x, y, w, h) => ({ id, x, y, w, h });
+    const posOf = (bs) => bs.map((b) => `${b.id}@${b.x},${b.y},${b.w}x${b.h}`).join(' ');
+    const apart = (bs) => bs.every((a, i) => bs.every((b, j) => i >= j || !lay.collides(a, b)));
+    const inside = (bs) => bs.every((b) => b.x >= 0 && b.y >= 0 && b.w >= 1 && b.h >= 1 && b.x + b.w <= 12);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+    check('collides: touching edges do not collide', lay.collides(bx('a', 0, 0, 4, 2), bx('b', 4, 0, 4, 2)), false);
+    check('collides: a shared cell collides', lay.collides(bx('a', 0, 0, 4, 2), bx('b', 3, 1, 4, 2)), true);
+
+    const gapped = [bx('a', 0, 5, 4, 2), bx('b', 0, 9, 4, 1), bx('c', 6, 3, 4, 1)];
+    const gappedBefore = posOf(gapped);
+    const packed = lay.compact(gapped);
+    check('compact closes vertical gaps', posOf(packed), 'a@0,0,4x2 b@0,2,4x1 c@6,0,4x1');
+    check('compact is idempotent', same(lay.compact(packed), packed), true);
+    check('compact leaves no overlaps', apart(packed), true);
+    check('compact does not mutate its input', posOf(gapped), gappedBefore);
+
+    // moveBox: a free spot with a box directly above keeps the moved box there
+    const tall = [bx('t', 6, 0, 4, 3), bx('b', 0, 5, 4, 2)];
+    check('moveBox to a free spot under a box keeps the moved box there',
+      posOf(lay.moveBox(tall, 'b', 6, 3)), 't@6,0,4x3 b@6,3,4x2');
+    check('moveBox to a clear spot with open space above rises like compaction',
+      posOf(lay.moveBox([bx('a', 0, 5, 4, 2)], 'a', 6, 5)), 'a@6,0,4x2');
+
+    const pair = [bx('a', 0, 0, 4, 2), bx('b', 4, 0, 4, 2)];
+    const pairBefore = posOf(pair);
+    check('moveBox onto another box pushes that one below',
+      posOf(lay.moveBox(pair, 'a', 4, 0)), 'a@4,0,4x2 b@4,2,4x2');
+    check('moveBox does not mutate its input', posOf(pair), pairBefore);
+
+    const chain = [bx('a', 0, 0, 4, 2), bx('b', 4, 0, 4, 2), bx('c', 4, 2, 4, 2)];
+    check('moveBox cascades pushes down a chain',
+      posOf(lay.moveBox(chain, 'a', 4, 0)), 'a@4,0,4x2 b@4,2,4x2 c@4,4,4x2');
+
+    const moved = lay.moveBox(pair, 'a', 20, -3);
+    check('moveBox clamps x to 12-w and y to 0', posOf(moved), 'a@8,0,4x2 b@4,0,4x2');
+
+    // resizeBox
+    check('resizeBox at x=8 with w=6 clamps to 4',
+      posOf(lay.resizeBox([bx('c', 8, 0, 2, 2)], 'c', 6, 20)), 'c@8,0,4x12');
+    check('resizeBox pushes an overlapped box down',
+      posOf(lay.resizeBox(pair, 'a', 6, 2)), 'a@0,0,6x2 b@4,2,4x2');
+
+    // Random-looking but fixed sequence of moves and resizes: never an overlap, never out of bounds.
+    let seq = [bx('p', 0, 0, 3, 2), bx('q', 3, 0, 6, 3), bx('r', 9, 1, 3, 2), bx('s', 0, 4, 12, 1)];
+    const seqBad = [];
+    for (let k = 0; k < 40; k++) {
+      const id = ['p', 'q', 'r', 's'][k % 4];
+      seq = k % 2
+        ? lay.moveBox(seq, id, (k * 5) % 13, (k * 3) % 7)
+        : lay.resizeBox(seq, id, 1 + ((k * 7) % 12), 1 + ((k * 5) % 12));
+      if (!apart(seq) || !inside(seq)) seqBad.push(k);
+    }
+    check('moveBox and resizeBox keep boxes apart and inside the grid over a sequence', seqBad.join(','), '');
+
+    // resolveLayout: legacy packRows geometry
+    const legacy = lay.resolveLayout([
+      { id: 'm1', w: 3, h: 2 }, { id: 'm2', w: 3, h: 2 }, { id: 'bar', w: 6, h: 4 },
+    ]);
+    check('resolveLayout legacy: [m1, m2, bar] matches the packRows geometry',
+      posOf(legacy), 'm1@0,0,4x2 m2@0,2,4x2 bar@4,0,8x4');
+    const three = lay.resolveLayout([{ id: 'a', w: 4, h: 2 }, { id: 'b', w: 4, h: 2 }, { id: 'c', w: 4, h: 2 }]);
+    check('resolveLayout legacy: three equal cards side by side at y 0',
+      posOf(three), 'a@0,0,4x2 b@4,0,4x2 c@8,0,4x2');
+
+    // resolveLayout: mixed positioned and unpositioned
+    const mixed2 = lay.resolveLayout([
+      { id: 'p1', w: 6, h: 2, x: 0, y: 0 },
+      { id: 'u', w: 4, h: 2 },
+      { id: 'p2', w: 6, h: 2, x: 6, y: 0 },
+    ]);
+    check('resolveLayout mixed: the unpositioned widget lands at the bottom',
+      posOf(mixed2), 'p1@0,0,6x2 u@0,2,4x2 p2@6,0,6x2');
+    check('resolveLayout mixed: no overlaps', apart(mixed2), true);
+
+    // readingOrder, gridRows, cellAt
+    const ro = lay.readingOrder([bx('c', 4, 0, 4, 1), bx('b', 0, 2, 4, 1), bx('a', 8, 0, 4, 1)]);
+    check('readingOrder sorts by y then x', ro.map((b) => b.id).join(','), 'c,a,b');
+    check('gridRows is the max bottom', lay.gridRows(pair), 2);
+    check('gridRows of nothing is 0', lay.gridRows([]), 0);
+
+    const cell = (px, py) => JSON.stringify(lay.cellAt(px, py, 1200));
+    check('cellAt: origin is col 0 row 0', cell(0, 0), '{"col":0,"row":0}');
+    check('cellAt: just short of the next column step stays in col 0', cell(100, 83), '{"col":0,"row":0}');
+    check('cellAt: col and row step at 101px and 84px', cell(101, 84), '{"col":1,"row":1}');
+    check('cellAt: mid grid', cell(1100, 300), '{"col":10,"row":3}');
+    check('cellAt: last column', cell(1199, 500), '{"col":11,"row":5}');
+    check('cellAt: past the right edge clamps to col 11', cell(5000, 0), '{"col":11,"row":0}');
+    check('cellAt: negative point clamps to 0,0', cell(-20, -20), '{"col":0,"row":0}');
 
     let fail = 0;
     for (const c of out) {

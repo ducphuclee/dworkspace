@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -24,6 +25,7 @@ const (
 	maxTableColumns        = 12
 	maxGridColumns         = 12
 	maxWidgetHeight        = 12
+	maxDashboardY          = 1000 // highest row a widget may start at
 )
 
 var widgetTypes = map[string]bool{"metric": true, "bar": true, "line": true, "pie": true, "table": true, "text": true}
@@ -51,6 +53,11 @@ type dashboardWidget struct {
 	Source string       `json:"source,omitempty"` // collection page id; required unless type == "text"
 	Query  *widgetQuery `json:"query,omitempty"`
 	Text   string       `json:"text,omitempty"` // text widget only, <= 10000 runes
+
+	// Position on the 12-column grid: send both or neither. Nil on both means
+	// the widget is placed automatically. X is 0..12-W, Y is 0..maxDashboardY.
+	X *int `json:"x,omitempty"`
+	Y *int `json:"y,omitempty"`
 }
 
 type dashboardConfig struct {
@@ -78,6 +85,7 @@ func (i *dashIssue) Error() string { return i.Message }
 // fine. Rules:
 //   - id safe & non-empty, type known, title <= 200 runes, text <= 10000 runes
 //   - W 0 → 4, H 0 → 2; then 1 <= W <= 12, 1 <= H <= 12
+//   - X and Y both set or both nil (position_incomplete); X 0..12-W; Y 0..1000
 //   - text: Source must be "" and Query is ignored (set to nil)
 //   - every other type: Source non-empty; Query nil → &widgetQuery{}
 //   - aggregate in count|sum|avg|min|max ("" → count); non-count needs Property
@@ -112,6 +120,18 @@ func validateWidget(w *dashboardWidget) *dashIssue {
 	}
 	if w.H < 1 || w.H > maxWidgetHeight {
 		return &dashIssue{Code: "widget_size_invalid", Message: "widget height must be between 1 and 12", Params: map[string]any{"max": maxWidgetHeight}}
+	}
+	if (w.X == nil) != (w.Y == nil) {
+		return &dashIssue{Code: "position_incomplete", Message: "A position needs both x and y."}
+	}
+	if w.X != nil {
+		maxX := maxGridColumns - w.W
+		if *w.X < 0 || *w.X > maxX {
+			return &dashIssue{Code: "position_out_of_bounds", Message: fmt.Sprintf("x must be between 0 and %d for this width.", maxX), Params: map[string]any{"max": maxX}}
+		}
+		if *w.Y < 0 || *w.Y > maxDashboardY {
+			return &dashIssue{Code: "position_out_of_bounds", Message: fmt.Sprintf("y must be between 0 and %d.", maxDashboardY), Params: map[string]any{"max": maxDashboardY}}
+		}
 	}
 	if w.Type == "text" {
 		w.Source = ""

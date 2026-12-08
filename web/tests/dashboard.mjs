@@ -83,10 +83,14 @@ await withFixture(async ({ page, api, base, workspace, browser, context }) => {
     await pickSource(panel);
     await panel.getByRole('button', { name: 'Filter', exact: true }).click();
     const pop = page.locator('.fs-popover');
-    await pop.locator('.fs-add option', { hasText: 'Status' }).waitFor({ state: 'attached' });
-    await pop.locator('.fs-add').selectOption({ label: 'Status' });
+    // The add-filter and operator controls are pickers: open the button, then choose the option.
+    await pop.locator('.fs-add .dpick-btn').click();
+    await page.locator('.dpick-search').fill('Status');
+    await page.getByRole('option', { name: 'Status', exact: true }).click();
     const row = pop.locator('.fs-filter').first();
-    await row.locator('.fs-op').selectOption('is_not');
+    // A select property offers "is none of" for is_not; describeFilters still says "is not".
+    await row.locator('.fs-op .dpick-btn').click();
+    await page.getByRole('option', { name: 'is none of', exact: true }).click();
     await row.locator('.fs-check', { hasText: 'Done' }).click();
     await page.locator('.fs-backdrop').click();
     await pop.waitFor({ state: 'hidden' });
@@ -159,6 +163,118 @@ await withFixture(async ({ page, api, base, workspace, browser, context }) => {
   await eventually(async () => (await metricText('Open tasks')) === '2');
   assert.equal((await api('GET', `/api/dashboards/${dashboardId}`)).widgets.length, 5);
 
+  // h. Free placement in edit mode: drag, corner resize and keyboard. Each
+  // change is saved with its position; Done leaves edit mode.
+  const stored = async () => (await api('GET', `/api/dashboards/${dashboardId}`)).widgets;
+  const storedByTitle = async (title) => (await stored()).find((w) => w.title === title);
+  // The grid placement the widget was rendered with, as {x, y, w, h}.
+  const pos = async (title) => {
+    const style = await card(title).evaluate((node) => ({ col: node.style.gridColumn, row: node.style.gridRow }));
+    const col = /^(\d+)\s*\/\s*span\s+(\d+)$/.exec(style.col);
+    const row = /^(\d+)\s*\/\s*span\s+(\d+)$/.exec(style.row);
+    assert.ok(col && row, `"${title}" has no grid placement: ${JSON.stringify(style)}`);
+    return { x: Number(col[1]) - 1, y: Number(row[1]) - 1, w: Number(col[2]), h: Number(row[2]) };
+  };
+  const titles = ['Open tasks', 'Tasks by status', 'Status mix', 'Tasks', 'Note'];
+  const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  // The first widget that has a free column to its right, so it can grow.
+  const roomy = async (candidates) => {
+    for (const title of candidates) {
+      const p = await pos(title);
+      if (p.x + p.w < 12) return title;
+    }
+    throw new Error('no widget has room to grow to the right');
+  };
+  const liveText = async () => (await page.locator('.dash-live').textContent()).trim();
+
+  await page.locator('.dash-toolbar').getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator('.dash-toolbar').getByRole('button', { name: 'Done', exact: true }).waitFor();
+
+  // Tall enough that the whole grid is on screen: the drag targets the first
+  // cell while the widget being dragged sits at the bottom.
+  await page.setViewportSize({ width: 1200, height: 1800 });
+  // Drag 'Note' by its head so its top-left corner lands in the first cell.
+  const note = card('Note');
+  const head = await note.locator('.dash-widget-head').boundingBox();
+  const noteBox = await note.boundingBox();
+  const gridBox = await page.locator('.dash-grid').boundingBox();
+  const startX = head.x + 12; // left of the title, clear of the menu button
+  const startY = head.y + head.height / 2;
+  const grabX = startX - noteBox.x;
+  const grabY = startY - noteBox.y;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(gridBox.x + 10 + grabX, gridBox.y + 10 + grabY, { steps: 12 });
+  await eventually(async () => page.locator('.dash-ghost').isVisible());
+  await shot(page, '05-drag.png');
+  await page.mouse.up();
+
+  await eventually(async () => {
+    const p = await pos('Note');
+    return p.x === 0 && p.y === 0;
+  });
+  await eventually(async () => {
+    const n = await storedByTitle('Note');
+    return n.x === 0 && n.y === 0;
+  });
+  const layout = Object.fromEntries(await Promise.all(titles.map(async (title) => [title, await pos(title)])));
+  for (let i = 0; i < titles.length; i++) {
+    for (let j = i + 1; j < titles.length; j++) {
+      assert.equal(overlaps(layout[titles[i]], layout[titles[j]]), false,
+        `"${titles[i]}" and "${titles[j]}" overlap`);
+    }
+  }
+  const everyStored = await stored();
+  assert.equal(everyStored.length, 5);
+  for (const w of everyStored) {
+    assert.equal(typeof w.x, 'number', `"${w.title}" has no stored x`);
+    assert.equal(typeof w.y, 'number', `"${w.title}" has no stored y`);
+  }
+  await shot(page, '06-after-move.png');
+
+  // Drag the corner of a widget one column right and 84px (one row) down.
+  const resizeTitle = await roomy(['Tasks by status', 'Status mix', 'Open tasks', 'Tasks', 'Note']);
+  const sizeBefore = await storedByTitle(resizeTitle);
+  const resized = card(resizeTitle);
+  await resized.hover();
+  const grip = await resized.locator('.dash-resize').boundingBox();
+  const grid = await page.locator('.dash-grid').boundingBox();
+  const colW = (grid.width - 11 * 12) / 12;
+  const gripX = grip.x + grip.width / 2;
+  const gripY = grip.y + grip.height / 2;
+  await page.mouse.move(gripX, gripY);
+  await page.mouse.down();
+  await page.mouse.move(gripX + colW + 12, gripY + 84, { steps: 10 });
+  await page.mouse.up();
+  await eventually(async () => {
+    const s = await storedByTitle(resizeTitle);
+    return s.w === sizeBefore.w + 1 && s.h === sizeBefore.h + 1;
+  });
+
+  // Keyboard: Alt+arrows move the focused widget one cell, Alt+Shift+arrows resize it.
+  const keyTitle = await roomy(['Open tasks', 'Tasks by status', 'Status mix', 'Tasks', 'Note']);
+  const k0 = await pos(keyTitle);
+  await card(keyTitle).focus();
+  await page.keyboard.press('Alt+ArrowRight');
+  await eventually(async () => (await pos(keyTitle)).x === k0.x + 1);
+  const k1 = await pos(keyTitle);
+  await eventually(async () => (await liveText()) === `Moved to column ${k1.x + 1}, row ${k1.y + 1}`);
+
+  await card(keyTitle).focus();
+  await page.keyboard.press('Alt+Shift+ArrowDown');
+  await eventually(async () => (await pos(keyTitle)).h === k1.h + 1);
+  const k2 = await pos(keyTitle);
+  await eventually(async () => (await liveText()) === `Size ${k2.w} × ${k2.h}`);
+
+  // After Done the stored widget matches what is on screen.
+  await page.locator('.dash-toolbar').getByRole('button', { name: 'Done', exact: true }).click();
+  await page.locator('.dash-toolbar').getByRole('button', { name: 'Edit', exact: true }).waitFor();
+  const kEnd = await pos(keyTitle);
+  await eventually(async () => {
+    const s = await storedByTitle(keyTitle);
+    return s.x === kEnd.x && s.y === kEnd.y && s.w === kEnd.w && s.h === kEnd.h;
+  });
+
   // e. Realtime: a new row and a changed row show up without a reload.
   await api('POST', '/api/pages', { parentId: collection.id, title: 'Task D', props: { status: 'todo', points: 2 } });
   await api('PATCH', `/api/pages/${taskC.id}`, { props: { status: 'todo', points: 8 } });
@@ -209,5 +325,5 @@ await withFixture(async ({ page, api, base, workspace, browser, context }) => {
   assert.ok(markdown.includes('Delivery dashboard'), 'export names the dashboard');
   assert.ok(markdown.includes('Delivery tasks'), 'export names the source collection');
 
-  console.log('Dashboard: create from the sidebar, a suggestion, the panel for five widget types, persistence, table navigation, live updates, no-access for a member, and Markdown export.');
+  console.log('Dashboard: create from the sidebar, a suggestion, the panel for five widget types, persistence, free placement by drag, resize and keyboard, table navigation, live updates, no-access for a member, and Markdown export.');
 });

@@ -1212,6 +1212,7 @@ Each widget is an object:
 | `type` | `metric`, `bar`, `line`, `pie`, `table` or `text`. |
 | `title` | Up to 200 characters. |
 | `w`, `h` | Column span 1 to 12 (default 4), row span 1 to 12 (default 2). |
+| `x`, `y` | Optional position: the column it starts at (0 to 12 minus `w`) and the row (0 to 1000). Send both or neither. A widget without them is placed automatically, and the layout is compacted upward. |
 | `source` | The id of a collection page you can read. Required for every type but `text`. |
 | query | How the source is asked. Not used by `text`. See below. |
 | `text` | `text` widgets only, up to 10000 characters. |

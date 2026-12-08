@@ -22,16 +22,26 @@ import TableWidget from './widgets/TableWidget';
 import TextWidget from './widgets/TextWidget';
 import { useDashboardData } from './useDashboardData';
 import { dashboardIssueText } from './issues';
-import { ROW_GAP, ROW_UNIT, moveItem, packRows, rowHeightPx } from './layout';
+import {
+  COLS,
+  ROW_GAP,
+  ROW_UNIT,
+  cellAt,
+  gridRows,
+  moveBox,
+  readingOrder,
+  resizeBox,
+  resolveLayout,
+  rowHeightPx,
+} from './layout';
+import type { Box } from './layout';
 import { loadSchema } from './schemaCache';
-import { WIDGETS, clampSize, newWidget, newWidgetId, widgetProblem, widgetSources } from './widgetRegistry';
+import { WIDGETS, newWidget, newWidgetId, widgetProblem, widgetSources } from './widgetRegistry';
 import WidgetPanel from './WidgetPanel';
 
 const SAVE_DEBOUNCE_MS = 600;
 const SCHEMA_DEBOUNCE_MS = 500;
 const DRAG_START_PX = 4;
-// Stands for the add tile in the packing, and as the drop target "the end".
-const ADD_ID = '__add';
 const NARROW_QUERY = '(max-width: 719px)';
 
 // The widget the panel edits. snapshot is what it was when the panel opened;
@@ -41,17 +51,22 @@ interface Panel {
   snapshot: DashboardWidget | null;
 }
 
-// Where a dragged widget would land: before or after the widget with this id
-// (ADD_ID: at the end).
-interface Over {
-  id: string;
-  side: 'before' | 'after';
-}
-
-interface DragView {
-  id: string;
-  over: Over | null;
-}
+// A pointer gesture in progress. The layout it shows is a preview: nothing is
+// saved until the pointer is released. move: the grabbed widget floats at its
+// on-screen rect plus the pointer travel (dx, dy).
+type Gesture =
+  | {
+      kind: 'move';
+      id: string;
+      boxes: Box[];
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      dx: number;
+      dy: number;
+    }
+  | { kind: 'resize'; id: string; boxes: Box[] };
 
 interface Suggestion {
   id: string;
@@ -88,37 +103,119 @@ function startWidget(type: WidgetType): DashboardWidget {
   return w;
 }
 
-function sameList(a: DashboardWidget[], b: DashboardWidget[]): boolean {
-  return a.length === b.length && a.every((x, i) => x === b[i]);
+// Writes each box's position and size onto the widget with its id. Widgets
+// without a box are kept as they are.
+function applyBoxes(list: DashboardWidget[], boxes: Box[]): DashboardWidget[] {
+  const byId = new Map(boxes.map((b) => [b.id, b] as const));
+  return list.map((w) => {
+    const b = byId.get(w.id);
+    return b ? { ...w, x: b.x, y: b.y, w: b.w, h: b.h } : w;
+  });
 }
 
-function sameOver(a: Over | null, b: Over | null): boolean {
-  return a === b || (a !== null && b !== null && a.id === b.id && a.side === b.side);
+// True when a widget's stored position or size differs from its box (a legacy
+// widget with no position always differs, so its first edit saves one).
+function geometryChanged(list: DashboardWidget[], boxes: Box[]): boolean {
+  const byId = new Map(boxes.map((b) => [b.id, b] as const));
+  return list.some((w) => {
+    const b = byId.get(w.id);
+    return !b || w.x !== b.x || w.y !== b.y || w.w !== b.w || w.h !== b.h;
+  });
 }
 
-// Index in the list that moveItem should insert before.
-function insertIndex(list: DashboardWidget[], over: Over): number {
-  if (over.id === ADD_ID) return list.length;
-  const j = list.findIndex((x) => x.id === over.id);
-  if (j < 0) return -1;
-  return over.side === 'before' ? j : j + 1;
+// The list with every widget placed by the layout and written back. Used when
+// the list changes shape (delete, add, duplicate).
+function settled(list: DashboardWidget[]): DashboardWidget[] {
+  return applyBoxes(list, resolveLayout(list));
 }
 
-function findDrop(x: number, y: number, dragId: string): Over | null {
-  const el = document.elementFromPoint(x, y);
-  if (!el) return null;
-  if (el.closest('.dash-add-tile')) return { id: ADD_ID, side: 'before' };
-  const host = el.closest<HTMLElement>('[data-widget-id]');
-  const hid = host?.dataset.widgetId;
-  if (!host || !hid || hid === dragId) return null;
-  const r = host.getBoundingClientRect();
-  return { id: hid, side: x < r.left + r.width / 2 ? 'before' : 'after' };
+function placeOn(b: Box): CSSProperties {
+  return { gridColumn: `${b.x + 1} / span ${b.w}`, gridRow: `${b.y + 1} / span ${b.h}` };
+}
+
+function floatingStyle(g: Extract<Gesture, { kind: 'move' }>): CSSProperties {
+  return {
+    position: 'fixed',
+    left: g.left,
+    top: g.top,
+    width: g.width,
+    height: g.height,
+    transform: `translate(${g.dx}px, ${g.dy}px)`,
+    zIndex: 50,
+    pointerEvents: 'none',
+  };
 }
 
 interface PointerHandlers {
   move: (e: PointerEvent) => void;
   up: () => void;
   cancel: () => void;
+  // Runs whenever following stops, including on unmount.
+  halt?: () => void;
+}
+
+interface Pt {
+  x: number;
+  y: number;
+}
+
+// Distance from a scroller edge that starts auto-scroll, and the most it
+// scrolls per frame.
+const EDGE_PX = 48;
+const EDGE_MAX_STEP = 18;
+
+// Pixels to scroll for a pointer at y inside [top, bottom]: negative toward the
+// top edge, positive toward the bottom, 0 away from both.
+function edgeStep(y: number, top: number, bottom: number): number {
+  const up = top + EDGE_PX - y;
+  if (up > 0) return -EDGE_MAX_STEP * Math.min(1, up / EDGE_PX);
+  const down = y - (bottom - EDGE_PX);
+  if (down > 0) return EDGE_MAX_STEP * Math.min(1, down / EDGE_PX);
+  return 0;
+}
+
+// Auto-scroll for a drag or resize. While the pointer is in an edge zone of the
+// grid's scroller (.page-body, else the window) the scroller moves, and after
+// each step `refresh` runs so the preview is recomputed under the still pointer.
+// kick() starts the loop on a pointer move; the loop ends by itself when the
+// pointer leaves the zone or the scroller reaches its end.
+function edgeScroll(grid: HTMLElement, pointer: () => Pt | null, refresh: () => void) {
+  const scroller = grid.closest<HTMLElement>('.page-body');
+  const bounds = () => (scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight });
+  const offset = () => (scroller ? scroller.scrollTop : window.scrollY);
+  const scrollBy = (d: number) => {
+    if (scroller) scroller.scrollTop += d;
+    else window.scrollBy(0, d);
+  };
+  const stepFor = (p: Pt) => {
+    const b = bounds();
+    return edgeStep(p.y, b.top, b.bottom);
+  };
+  let frame: number | null = null;
+  const step = () => {
+    frame = null;
+    const p = pointer();
+    if (p === null) return;
+    const d = stepFor(p);
+    if (d === 0) return;
+    const before = offset();
+    scrollBy(d);
+    if (offset() === before) return;
+    refresh();
+    frame = window.requestAnimationFrame(step);
+  };
+  const stop = () => {
+    if (frame !== null) window.cancelAnimationFrame(frame);
+    frame = null;
+  };
+  return {
+    kick() {
+      if (frame !== null) return;
+      const p = pointer();
+      if (p !== null && stepFor(p) !== 0) frame = window.requestAnimationFrame(step);
+    },
+    stop,
+  };
 }
 
 // Follows the pointer on the window until it is released (up), Esc or a
@@ -129,6 +226,7 @@ function trackPointer(h: PointerHandlers): () => void {
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onCancel);
     window.removeEventListener('keydown', onKey);
+    h.halt?.();
   };
   const onUp = () => {
     stop();
@@ -226,8 +324,9 @@ export default function DashboardPage(props: {
     });
     return () => window.cancelAnimationFrame(id);
   }, [selectedId]);
-  const [drag, setDrag] = useState<DragView | null>(null);
-  const [sizingId, setSizingId] = useState<string | null>(null);
+  const [gesture, setGesture] = useState<Gesture | null>(null);
+  // Announced to screen readers after a keyboard or pointer move or resize.
+  const [liveText, setLiveText] = useState('');
   const [schemas, setSchemas] = useState<Map<string, PropDef[]>>(() => new Map());
   // userId → display name, for person properties. loadMembers caches the list.
   const [people, setPeople] = useState<Map<string, string>>(() => new Map());
@@ -235,6 +334,9 @@ export default function DashboardPage(props: {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
 
   const { results } = useDashboardData(pageId, widgets);
+  // What the grid shows: the saved positions, with unplaced widgets placed and
+  // overlaps settled.
+  const boxes = useMemo(() => resolveLayout(widgets), [widgets]);
 
   // Refs for the listeners and the save queue, which must see the current
   // state rather than the state their effect was created with.
@@ -313,12 +415,17 @@ export default function DashboardPage(props: {
     scheduleSave();
   };
 
-  // commit, unless nothing moved; focuses the widget once the grid has re-rendered.
-  const applyList = (next: DashboardWidget[], focusId: string) => {
-    if (sameList(widgetsRef.current, next)) return;
+  // Saves a layout from the canvas (positions and sizes), unless nothing moved.
+  // Focuses the widget once the grid has re-rendered. Returns whether it saved.
+  const commitBoxes = (next: Box[], focusId: string): boolean => {
+    const cur = widgetsRef.current;
+    if (!geometryChanged(cur, next)) return false;
     focusIdRef.current = focusId;
-    commit(next);
+    commit(applyBoxes(cur, next));
+    return true;
   };
+
+  const announce = (text: string) => setLiveText(text);
 
   const reloadConfig = useCallback(() => {
     api
@@ -344,8 +451,7 @@ export default function DashboardPage(props: {
     setEditing(false);
     setPanel(null);
     setSelectedId(null);
-    setDrag(null);
-    setSizingId(null);
+    setGesture(null);
     setConfig(null);
     setLoadError(false);
     widgetsRef.current = [];
@@ -540,8 +646,7 @@ export default function DashboardPage(props: {
 
   const leaveEdit = () => {
     stopTrack();
-    setDrag(null);
-    setSizingId(null);
+    setGesture(null);
     closePanel();
     editingRef.current = false;
     setEditing(false);
@@ -556,7 +661,8 @@ export default function DashboardPage(props: {
       setPanel(null);
       setSelectedId(null);
     }
-    commit(widgetsRef.current.filter((x) => x.id !== id));
+    // The rest is compacted: the gap the widget left closes.
+    commit(settled(widgetsRef.current.filter((x) => x.id !== id)));
   };
 
   const duplicateWidget = (id: string) => {
@@ -564,12 +670,15 @@ export default function DashboardPage(props: {
     const i = cur.findIndex((x) => x.id === id);
     if (i < 0) return;
     const src = cur[i];
+    // No position, so the layout places the copy below what comes before it.
     const copy: DashboardWidget = {
       ...src,
       id: newWidgetId(),
       title: src.title ? `${src.title} ${t('(copy)')}` : src.title,
+      x: undefined,
+      y: undefined,
     };
-    commit([...cur.slice(0, i + 1), copy, ...cur.slice(i + 1)]);
+    commit(settled([...cur.slice(0, i + 1), copy, ...cur.slice(i + 1)]));
   };
 
   // A new widget opens in the panel; it is saved when the panel is Done.
@@ -577,7 +686,7 @@ export default function DashboardPage(props: {
     closePanel();
     enterEdit();
     const w = startWidget(type);
-    setLocal([...widgetsRef.current, w]);
+    setLocal(settled([...widgetsRef.current, w]));
     setPanel({ id: w.id, snapshot: null });
     setSelectedId(w.id);
   };
@@ -585,73 +694,117 @@ export default function DashboardPage(props: {
   // One click from the empty state: appended and saved at once.
   const addFromSuggestion = (w: DashboardWidget) => {
     enterEdit();
-    commit([...widgetsRef.current, w]);
+    commit(settled([...widgetsRef.current, w]));
   };
 
   // ---- Pointer: drag to move, corner to resize ---------------------------
 
   const isNarrow = () => window.matchMedia(NARROW_QUERY).matches;
 
+  // Drag by the head. The grid's rect is re-read on every move (the page may
+  // scroll mid-gesture); the grabbed widget keeps its grab offset under the
+  // pointer, and the cell under its top-left corner is the target.
   const startDrag = (e: ReactPointerEvent<HTMLDivElement>, id: string) => {
+    const card = e.currentTarget;
+    const grid = card.closest<HTMLElement>('.dash-grid');
+    const base = resolveLayout(widgetsRef.current);
+    if (!grid || !base.some((b) => b.id === id)) return;
+    const rect = card.getBoundingClientRect();
+    (e.target as Element).closest('.dash-widget-head')?.setPointerCapture(e.pointerId);
     const x0 = e.clientX;
     const y0 = e.clientY;
-    const st: { started: boolean; over: Over | null } = { started: false, over: null };
+    const grabX = x0 - rect.left;
+    const grabY = y0 - rect.top;
+    let started = false;
+    let last: Box[] | null = null;
+    let pt: Pt | null = null;
+    // The preview for the last pointer position, against the grid as it is now.
+    const preview = () => {
+      if (!started || pt === null) return;
+      const gridRect = grid.getBoundingClientRect();
+      const cell = cellAt(pt.x - grabX - gridRect.left, pt.y - grabY - gridRect.top, gridRect.width);
+      last = moveBox(base, id, cell.col, cell.row);
+      setGesture({
+        kind: 'move',
+        id,
+        boxes: last,
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        dx: pt.x - x0,
+        dy: pt.y - y0,
+      });
+    };
+    const edge = edgeScroll(grid, () => pt, preview);
     track({
       move: (ev) => {
-        if (!st.started) {
+        if (!started) {
           if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < DRAG_START_PX) return;
-          st.started = true;
+          started = true;
           movedRef.current = true;
-          setDrag({ id, over: null });
         }
-        const over = findDrop(ev.clientX, ev.clientY, id);
-        if (sameOver(over, st.over)) return;
-        st.over = over;
-        setDrag({ id, over });
+        pt = { x: ev.clientX, y: ev.clientY };
+        preview();
+        edge.kick();
       },
       up: () => {
-        setDrag(null);
-        if (!st.started || st.over === null) return;
-        const list = widgetsRef.current;
-        const from = list.findIndex((x) => x.id === id);
-        const to = insertIndex(list, st.over);
-        if (from < 0 || to < 0) return;
-        applyList(moveItem(list, from, to), id);
+        setGesture(null);
+        if (!started || last === null) return;
+        const placed = last;
+        if (!commitBoxes(placed, id)) return;
+        const b = placed.find((x) => x.id === id);
+        if (b) announce(t('Moved to column {x}, row {y}', { x: b.x + 1, y: b.y + 1 }));
       },
-      cancel: () => setDrag(null),
+      cancel: () => setGesture(null),
+      halt: edge.stop,
     });
   };
 
+  // Resize from the corner. Width and height follow the pointer in cell steps;
+  // the preview is resizeBox, and the badge shows the stored size. The grid is
+  // re-read on every move; height is measured from the grid's top, so a page
+  // scroll during the gesture changes the size as the corner moves.
   const startResize = (e: ReactPointerEvent<HTMLDivElement>, id: string) => {
-    const start = widgetsRef.current.find((x) => x.id === id);
-    const row = e.currentTarget.closest('.dash-row');
-    const rowW = row ? row.getBoundingClientRect().width : 0;
-    if (!start || rowW <= 0) return;
-    const colPx = rowW / 12;
+    const grid = e.currentTarget.closest<HTMLElement>('.dash-grid');
+    const base = resolveLayout(widgetsRef.current);
+    const start = base.find((b) => b.id === id);
+    const gridW = grid ? grid.getBoundingClientRect().width : 0;
+    if (!grid || !start || gridW <= 0) return;
     const x0 = e.clientX;
     const y0 = e.clientY;
-    const w0 = start.w;
-    const h0 = start.h;
+    const gridTop0 = grid.getBoundingClientRect().top;
+    let last: Box[] | null = null;
+    let pt: Pt | null = null;
+    const preview = () => {
+      if (pt === null) return;
+      const gridRect = grid.getBoundingClientRect();
+      if (gridRect.width <= 0) return;
+      const colW = (gridRect.width - ROW_GAP * (COLS - 1)) / COLS;
+      const nw = Math.round(start.w + (pt.x - x0) / (colW + ROW_GAP));
+      const dy = pt.y - gridRect.top - (y0 - gridTop0);
+      const nh = Math.round(start.h + dy / (ROW_UNIT + ROW_GAP));
+      last = resizeBox(base, id, nw, nh);
+      setGesture({ kind: 'resize', id, boxes: last });
+    };
+    const edge = edgeScroll(grid, () => pt, preview);
     track({
       move: (ev) => {
-        const nw = clampSize(Math.round(w0 + (ev.clientX - x0) / colPx));
-        const nh = clampSize(Math.round(h0 + (ev.clientY - y0) / (ROW_UNIT + ROW_GAP)));
-        const cur = widgetsRef.current.find((x) => x.id === id);
-        if (!cur || (cur.w === nw && cur.h === nh)) return;
-        movedRef.current = true;
-        setLocal(widgetsRef.current.map((x) => (x.id === id ? { ...x, w: nw, h: nh } : x)));
+        pt = { x: ev.clientX, y: ev.clientY };
+        preview();
+        edge.kick();
       },
       up: () => {
-        setSizingId(null);
-        const cur = widgetsRef.current.find((x) => x.id === id);
-        if (cur && (cur.w !== w0 || cur.h !== h0)) commit(widgetsRef.current);
+        setGesture(null);
+        if (last === null) return;
+        const placed = last;
+        if (!commitBoxes(placed, id)) return;
+        const b = placed.find((x) => x.id === id);
+        if (b) announce(t('Size {w} × {h}', { w: b.w, h: b.h }));
       },
-      cancel: () => {
-        setSizingId(null);
-        setLocal(widgetsRef.current.map((x) => (x.id === id ? { ...x, w: w0, h: h0 } : x)));
-      },
+      cancel: () => setGesture(null),
+      halt: edge.stop,
     });
-    setSizingId(id);
   };
 
   const onWidgetPointerDown = (e: ReactPointerEvent<HTMLDivElement>, w: DashboardWidget) => {
@@ -676,11 +829,10 @@ export default function DashboardPage(props: {
 
   // ---- Keyboard ----------------------------------------------------------
 
+  // Alt+arrows move one cell; Alt+Shift+arrows resize one cell (Left/Right
+  // width, Up/Down height).
   const onWidgetKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>, w: DashboardWidget) => {
     if (!editing || e.target !== e.currentTarget) return;
-    const list = widgetsRef.current;
-    const i = list.findIndex((x) => x.id === w.id);
-    if (i < 0) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       openPanel(w.id);
@@ -691,21 +843,24 @@ export default function DashboardPage(props: {
       void removeWidget(w.id);
       return;
     }
-    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      e.preventDefault();
-      // Before the element two places right, or the one to the left.
-      applyList(moveItem(list, i, e.key === 'ArrowLeft' ? i - 1 : i + 2), w.id);
+    const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+    const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+    if (!e.altKey || (dx === 0 && dy === 0)) return;
+    e.preventDefault();
+    const cur = resolveLayout(widgetsRef.current);
+    const b = cur.find((x) => x.id === w.id);
+    if (!b) return;
+    if (e.shiftKey) {
+      const next = resizeBox(cur, w.id, b.w + dx, b.h + dy);
+      commitBoxes(next, w.id);
+      const nb = next.find((x) => x.id === w.id);
+      if (nb) announce(t('Size {w} × {h}', { w: nb.w, h: nb.h }));
       return;
     }
-    const dw = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
-    const dh = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-    if (e.shiftKey && (dw !== 0 || dh !== 0)) {
-      e.preventDefault();
-      applyList(
-        list.map((x) => (x.id !== w.id ? x : { ...x, w: clampSize(x.w + dw), h: clampSize(x.h + dh) })),
-        w.id,
-      );
-    }
+    const next = moveBox(cur, w.id, b.x + dx, Math.max(0, b.y + dy));
+    commitBoxes(next, w.id);
+    const nb = next.find((x) => x.id === w.id);
+    if (nb) announce(t('Moved to column {x}, row {y}', { x: nb.x + 1, y: nb.y + 1 }));
   };
 
   // ---- Rendering ---------------------------------------------------------
@@ -725,7 +880,13 @@ export default function DashboardPage(props: {
     switch (w.type) {
       case 'metric':
         return (
-          <MetricWidget result={r} widget={w} schema={schemas.get(w.source ?? '')} people={people} />
+          <MetricWidget
+            result={r}
+            widget={w}
+            schema={schemas.get(w.source ?? '')}
+            people={people}
+            compact={w.h === 1}
+          />
         );
       case 'bar':
       case 'line':
@@ -757,24 +918,23 @@ export default function DashboardPage(props: {
     }
   };
 
-  // A widget in a stack (a cell of several) takes its share of the column by
-  // height instead of a grid span.
-  const renderWidget = (w: DashboardWidget, span: number | null) => {
+  // A widget is placed by its box. While it is being moved it floats under the
+  // pointer; while it is being resized, its badge shows the stored size.
+  const renderWidget = (w: DashboardWidget, box: Box, floating: CSSProperties | null) => {
     const spec = WIDGETS[w.type];
     const label = w.title || spec.label();
-    const dropSide = drag?.over && drag.over.id === w.id ? drag.over.side : null;
+    const resizing = gesture?.kind === 'resize' && gesture.id === w.id;
     const cls = [
       'dash-widget',
       'dash-widget--' + w.type,
+      w.type === 'metric' && w.h === 1 && 'dash-widget--compact',
       editing && 'editing',
       selectedId === w.id && 'selected',
-      drag?.id === w.id && 'dragging',
-      dropSide === 'before' && 'drop-before',
-      dropSide === 'after' && 'drop-after',
+      floating !== null && 'dragging',
     ]
       .filter(Boolean)
       .join(' ');
-    const place = span === null ? { flex: `${w.h} 1 0` } : { gridColumn: 'span ' + span };
+    const place = floating ?? placeOn(box);
     return (
       <div
         key={w.id}
@@ -783,7 +943,7 @@ export default function DashboardPage(props: {
         role="group"
         aria-label={label}
         tabIndex={editing ? 0 : undefined}
-        style={{ ...place, ['--dash-h' as string]: rowHeightPx(w.h) + 'px' } as CSSProperties}
+        style={{ ...place, ['--dash-h' as string]: rowHeightPx(box.h) + 'px' } as CSSProperties}
         onPointerDown={(e) => onWidgetPointerDown(e, w)}
         onClick={(e) => onWidgetClick(e, w.id)}
         onKeyDown={(e) => onWidgetKeyDown(e, w)}
@@ -800,57 +960,33 @@ export default function DashboardPage(props: {
         </div>
         <div className="dash-widget-body">{renderBody(w, results[w.id])}</div>
         {editing && <div className="dash-resize" aria-hidden="true" />}
-        {sizingId === w.id && <div className="dash-size-badge">{t('{w} × {h}', { w: w.w, h: w.h })}</div>}
+        {resizing && <div className="dash-size-badge">{t('{w} × {h}', { w: box.w, h: box.h })}</div>}
       </div>
     );
   };
 
-  // The add tile appends a metric widget and opens it in the panel, where its
-  // type can be changed.
-  const renderAddTile = (span: number) => (
-    <span key={ADD_ID} className="dash-anchor" style={{ gridColumn: 'span ' + span }}>
-      <button
-        className={'dash-add-tile' + (drag?.over?.id === ADD_ID ? ' drop-before' : '')}
-        onClick={() => addWidget('metric')}
-      >
-        <Plus size={14} /> {t('Add widget')}
-      </button>
-    </span>
-  );
-
   const renderGrid = () => {
-    let rows = packRows(widgets);
-    if (editing) {
-      // The add tile joins the last row when it fits; alone, it is a row of 1.
-      const lastH = rows[rows.length - 1]?.h ?? 2;
-      rows = packRows([...widgets, { id: ADD_ID, w: 3, h: lastH, solo: true }]);
-      const last = rows[rows.length - 1];
-      if (last && last.items.length === 1 && last.items[0].id === ADD_ID) {
-        rows = [...rows.slice(0, -1), { cells: last.cells, items: last.items, h: 1 }];
-      }
-    }
+    const shown = gesture ? gesture.boxes : boxes;
+    const byId = new Map(widgets.map((w) => [w.id, w] as const));
+    const ghost = gesture ? shown.find((b) => b.id === gesture.id) : undefined;
     return (
       <div className="dash-grid">
-        {rows.map((row) => (
-          <div key={row.items.map((it) => it.id).join('|')} className="dash-row" style={{ height: rowHeightPx(row.h) }}>
-            {row.cells.map((cell) => {
-              const first = cell.items[0];
-              if (cell.items.length === 1) {
-                if (first.id === ADD_ID) return renderAddTile(cell.span);
-                const w = widgets[first.index];
-                return w ? renderWidget(w, cell.span) : null;
-              }
-              return (
-                <div key={first.id} className="dash-stack" style={{ gridColumn: 'span ' + cell.span }}>
-                  {cell.items.map((item) => {
-                    const w = widgets[item.index];
-                    return w ? renderWidget(w, null) : null;
-                  })}
-                </div>
-              );
-            })}
-          </div>
-        ))}
+        {readingOrder(shown).map((b) => {
+          const w = byId.get(b.id);
+          if (!w) return null;
+          const floating = gesture && gesture.kind === 'move' && gesture.id === b.id ? floatingStyle(gesture) : null;
+          return renderWidget(w, b, floating);
+        })}
+        {ghost && <div className="dash-ghost" style={placeOn(ghost)} aria-hidden="true" />}
+        {/* The add tile appends a metric widget and opens it in the panel, where
+            its type can be changed. */}
+        {editing && (
+          <span className="dash-anchor" style={{ gridColumn: '1 / span 12', gridRow: `${gridRows(shown) + 1} / span 1` }}>
+            <button className="dash-add-tile" onClick={() => addWidget('metric')}>
+              <Plus size={14} /> {t('Add widget')}
+            </button>
+          </span>
+        )}
       </div>
     );
   };
@@ -942,6 +1078,9 @@ export default function DashboardPage(props: {
         </div>
       )}
       {body}
+      <div className="dash-live" aria-live="polite" role="status">
+        {liveText}
+      </div>
       {panel && panelWidget && (
         <WidgetPanel
           key={panel.id}

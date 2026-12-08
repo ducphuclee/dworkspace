@@ -418,7 +418,7 @@
           "wait": 900
         },
         {
-          "click": "text=Board"
+          "click": ".view-tab--board"
         },
         {
           "wait": 800

@@ -23,6 +23,7 @@ type widgetResult struct {
 	Kind      string           `json:"kind"`            // value|groups|rows|error
 	Value     *float64         `json:"value,omitempty"` // kind value (nil → JSON omitted → UI shows "—")
 	Count     int              `json:"count"`           // value/groups: rows matched
+	Of        int              `json:"of,omitempty"`    // value with filters: rows of the source without them
 	Groups    []groupBucket    `json:"groups,omitempty"`
 	Truncated bool             `json:"truncated,omitempty"` // more buckets than Limit
 	Rows      []map[string]any `json:"rows,omitempty"`      // kind rows, as collectionRowsQuery returns them
@@ -134,6 +135,7 @@ func (s *Server) aggregateWidget(ctx context.Context, u *user, w dashboardWidget
 		if v.Valid {
 			res.Value = &v.Float64
 		}
+		res.Of = s.unfilteredCount(ctx, u, w.Source, where, today)
 		return res
 	}
 
@@ -168,9 +170,15 @@ func (s *Server) aggregateWidget(ctx context.Context, u *user, w dashboardWidget
 		return failedResult(ctx)
 	}
 
+	// HideEmpty drops the "" bucket before LIMIT, so the limit and Truncated
+	// count only the buckets that are shown.
+	having := ""
+	if q.HideEmpty {
+		having = " HAVING gk != ''"
+	}
 	order := groupOrder(gt, q.Sort)
 	query := `SELECT ` + keyExpr + ` AS gk, COUNT(*) AS cnt, ` + aggExpr(agg, "src.props", q.Property) + ` AS agg FROM ` + from +
-		` GROUP BY gk ORDER BY ` + order + ` LIMIT ?`
+		` GROUP BY gk` + having + ` ORDER BY ` + order + ` LIMIT ?`
 	rows, err := s.db.QueryContext(ctx, query, append(args, limit+1)...)
 	if err != nil {
 		return failedResult(ctx)
@@ -203,6 +211,22 @@ func (s *Server) aggregateWidget(ctx context.Context, u *user, w dashboardWidget
 		res.Groups = groupsOut[:limit]
 	}
 	return res
+}
+
+// unfilteredCount is the row count of src for u without the widget's filters,
+// the "of" under a filtered metric. where is the widget's own WHERE; when it
+// equals the bare one, no filter reached the SQL and the answer is 0 (absent).
+// A failed count is 0 too: the metric still shows its value.
+func (s *Server) unfilteredCount(ctx context.Context, u *user, src, where string, today time.Time) int {
+	base, baseArgs := s.collectionWhere(u, src, nil, nil, today)
+	if base == where {
+		return 0
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages WHERE `+base, baseArgs...).Scan(&n); err != nil {
+		return 0
+	}
+	return n
 }
 
 // valueExpr is the number a row contributes to sum/avg/min/max: the property

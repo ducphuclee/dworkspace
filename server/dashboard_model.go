@@ -39,6 +39,7 @@ type widgetQuery struct {
 	Sort         string         `json:"sort,omitempty"`         // groups: value_desc|value_asc|key_asc|key_desc; table: "<propId>:asc|desc"
 	Limit        int            `json:"limit,omitempty"`        // groups: buckets (default 20, max 50); table: rows (default 10, max 50)
 	Columns      []string       `json:"columns,omitempty"`      // table: property ids to show (max 12)
+	HideEmpty    bool           `json:"hideEmpty,omitempty"`    // bar/line/pie: leave the "" bucket out
 }
 
 type dashboardWidget struct {

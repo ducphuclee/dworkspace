@@ -546,7 +546,12 @@ func (s *Server) collectionRowsQuery(u *user, colID string, flat []rowFilter, gr
 			if strings.EqualFold(dir, "desc") {
 				d = "DESC"
 			}
-			orderSQL = "json_extract(props, '$." + propID + "') " + d + ", position"
+			// Empty values (missing, '' or an empty list) go last in both
+			// directions. Without the first term a date sort put every undated
+			// row first ascending. Ties keep position.
+			ex := "json_extract(props, '$." + propID + "')"
+			empty := "CASE WHEN " + ex + " IS NULL OR " + ex + " = '' OR " + ex + " = json('[]') THEN 1 ELSE 0 END"
+			orderSQL = empty + ", " + ex + " " + d + ", position"
 		}
 	}
 

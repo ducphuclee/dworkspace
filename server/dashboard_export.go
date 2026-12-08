@@ -57,10 +57,11 @@ func (s *Server) dashboardMarkdown(p *page, u *user, withConfig bool) (string, e
 // dashSource is what a widget's source collection says about itself. A nil
 // *dashSource means u may not read it; its methods then fall back to ids.
 type dashSource struct {
-	title   string
-	types   map[string]string // property id → type
-	names   map[string]string // property id → name
-	options map[string]string // "property/option id" → option name
+	title    string
+	types    map[string]string // property id → type
+	names    map[string]string // property id → name
+	options  map[string]string // "property/option id" → option name
+	userName func(id string) string
 }
 
 func (d *dashSource) propName(id string) string {
@@ -77,10 +78,15 @@ func (d *dashSource) propType(id string) string {
 	return d.types[id]
 }
 
-// valueName is the option's name for a select or multiselect value, and the
-// value itself for everything else.
+// valueName is the option's name for a select or multiselect value, the user's
+// name for a person value, and the value itself for everything else.
 func (d *dashSource) valueName(prop, v string) string {
 	if d != nil {
+		if d.types[prop] == "person" && v != "" && d.userName != nil {
+			if n := d.userName(v); n != "" {
+				return n
+			}
+		}
 		if n := d.options[prop+"/"+v]; n != "" {
 			return n
 		}
@@ -95,6 +101,18 @@ func (s *Server) loadDashSource(id string) *dashSource {
 	}
 	d := &dashSource{types: map[string]string{}, names: map[string]string{}, options: map[string]string{}}
 	s.db.QueryRow(`SELECT title FROM pages WHERE id = ?`, id).Scan(&d.title)
+	// One lookup per user for this export; an unknown id stays "" and the
+	// caller falls back to the raw value.
+	users := map[string]string{}
+	d.userName = func(uid string) string {
+		if n, ok := users[uid]; ok {
+			return n
+		}
+		var n string
+		s.db.QueryRow(`SELECT name FROM users WHERE id = ?`, uid).Scan(&n)
+		users[uid] = n
+		return n
+	}
 	for _, p := range schema {
 		pid, _ := p["id"].(string)
 		name, _ := p["name"].(string)
@@ -291,20 +309,43 @@ func dashboardQueryWords(w dashboardWidget, ds *dashSource) []string {
 	return out
 }
 
-// filterWords is one condition as "property op value".
+// filterOpWords says each operator in words, as the editor does.
+var filterOpWords = map[string]string{
+	"is": "is", "is_not": "is not", "contains": "contains",
+	"gt": "is greater than", "lt": "is less than", "between": "is between",
+	"is_empty": "is empty", "is_not_empty": "is not empty",
+}
+
+// filterWords is one condition as "property op value", with names for the
+// property, the options and the people, and " or " between several values.
+// An empty op reads as the query reads it: is, or is not empty without a value.
 func filterWords(f filterJSON, ds *dashSource) string {
+	op := f.Op
+	if op == "" {
+		op = "is"
+		if f.Value == "" {
+			op = "is_not_empty"
+		}
+	}
+	word, known := filterOpWords[op]
+	if !known {
+		word = op
+	}
+	out := ds.propName(f.Property) + " " + word
+	switch op {
+	case "is_empty", "is_not_empty":
+		return out
+	case "between":
+		return out + " " + f.Value + " and " + f.Value2
+	}
 	val := ds.valueName(f.Property, f.Value)
 	if len(f.Values) > 0 {
 		names := make([]string, 0, len(f.Values))
 		for _, v := range f.Values {
 			names = append(names, ds.valueName(f.Property, v))
 		}
-		val = strings.Join(names, ", ")
+		val = strings.Join(names, " or ")
 	}
-	if f.Value2 != "" {
-		val += " and " + f.Value2
-	}
-	out := ds.propName(f.Property) + " " + f.Op
 	if val != "" {
 		out += " " + val
 	}

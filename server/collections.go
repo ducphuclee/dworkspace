@@ -461,18 +461,10 @@ func (f rowFilter) typedIs(ex, op string, vals []string) (string, []any, bool) {
 	return "", nil, false
 }
 
-// collectionRowsQuery filters, sorts and paginates a collection's rows in
-// SQLite and injects computed (rollup/formula/relation) values. Shared by the
-// REST handler and the MCP query_rows tool so both behave identically.
-//
-// flat is ANDed as it stands; groups are ORed, the conditions inside one group
-// ANDed, and the two together read "this AND (that OR those)". A group with no
-// complete condition constrains nothing.
-//
-// today is the day relative date words ("today", "today-1M") resolve against:
-// the viewer's day, sent by the interface with every query. Zero means the
-// caller does not know it (agents, old clients) and the server's day applies.
-func (s *Server) collectionRowsQuery(u *user, colID string, flat []rowFilter, groups [][]rowFilter, sortParam string, limit, offset int, today time.Time) (list []map[string]any, total int, err error) {
+// collectionWhere is the WHERE of a collection row query: the parent and trash
+// rules, other people's private rows, then the flat and grouped conditions. Shared
+// by collectionRowsQuery and the dashboard aggregates, so both count the same rows.
+func (s *Server) collectionWhere(u *user, colID string, flat []rowFilter, groups [][]rowFilter, today time.Time) (string, []any) {
 	now := today
 	if now.IsZero() {
 		now = time.Now()
@@ -529,7 +521,22 @@ func (s *Server) collectionRowsQuery(u *user, colID string, flat []rowFilter, gr
 	if len(ors) > 0 {
 		where = append(where, "("+strings.Join(ors, " OR ")+")")
 	}
-	whereSQL := strings.Join(where, " AND ")
+	return strings.Join(where, " AND "), args
+}
+
+// collectionRowsQuery filters, sorts and paginates a collection's rows in
+// SQLite and injects computed (rollup/formula/relation) values. Shared by the
+// REST handler and the MCP query_rows tool so both behave identically.
+//
+// flat is ANDed as it stands; groups are ORed, the conditions inside one group
+// ANDed, and the two together read "this AND (that OR those)". A group with no
+// complete condition constrains nothing.
+//
+// today is the day relative date words ("today", "today-1M") resolve against:
+// the viewer's day, sent by the interface with every query. Zero means the
+// caller does not know it (agents, old clients) and the server's day applies.
+func (s *Server) collectionRowsQuery(u *user, colID string, flat []rowFilter, groups [][]rowFilter, sortParam string, limit, offset int, today time.Time) (list []map[string]any, total int, err error) {
+	whereSQL, args := s.collectionWhere(u, colID, flat, groups, today)
 
 	orderSQL := "position, created_at"
 	if sortParam != "" {

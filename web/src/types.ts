@@ -1,5 +1,7 @@
 import type { Prefs } from './i18n';
 
+export type PageType = 'doc' | 'collection' | 'dashboard';
+
 export interface PageMeta {
   id: string;
   parentId: string | null;
@@ -9,7 +11,7 @@ export interface PageMeta {
   position: number;
   updatedAt: string;
   trashed: boolean;
-  type: 'doc' | 'collection';
+  type: PageType;
   props: Record<string, unknown>;
   workspaceId: string;
   ownerId: string;
@@ -386,6 +388,55 @@ export interface Filter {
   values?: string[];
   /** Upper bound of `between`, inclusive. A range is value…value2. */
   value2?: string;
+}
+
+export type WidgetType = 'metric' | 'bar' | 'line' | 'pie' | 'table' | 'text';
+export type AggregateOp = 'count' | 'sum' | 'avg' | 'min' | 'max';
+export type DateBucket = '' | 'day' | 'month' | 'year';
+
+export interface WidgetQuery {
+  aggregate: AggregateOp;
+  property?: string;
+  groupBy?: string;
+  bucket?: DateBucket;
+  filters?: Filter[];          // existing Filter type ({property, op, value, values?, value2?})
+  filterGroups?: Filter[][];
+  sort?: string;
+  limit?: number;
+  columns?: string[];
+}
+
+export interface DashboardWidget {
+  id: string;
+  type: WidgetType;
+  title: string;
+  w: number; // 1..12 columns
+  h: number; // 1..12 rows of 80px
+  source?: string;
+  query?: WidgetQuery;
+  text?: string;
+}
+
+export interface DashboardConfig {
+  layout: { columns?: number };
+  widgets: DashboardWidget[];
+  variables: Record<string, unknown>;
+  configVersion: number;
+  updatedAt: string;
+}
+
+export interface GroupBucket { key: string; value: number | null; count: number }
+
+export interface WidgetResult {
+  kind: 'value' | 'groups' | 'rows' | 'error';
+  value?: number;
+  count: number;
+  groups?: GroupBucket[];
+  truncated?: boolean;
+  rows?: { id: string; title: string; icon: string; props: Record<string, unknown> }[];
+  total?: number;
+  error?: 'unavailable' | 'invalid' | 'timeout' | 'failed';
+  message?: string;
 }
 
 export interface Sort {

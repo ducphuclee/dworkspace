@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { serverMessage } from './serverErrors';
 import { WifiOff } from 'lucide-react';
-import type { Me, PageMeta, User, Workspace } from './types';
+import type { Me, PageMeta, PageType, User, Workspace } from './types';
 import Sidebar from './components/Sidebar';
 import Editor from './components/Editor';
 import ProposalReviewModal from './components/ProposalReviewModal';
@@ -145,7 +145,7 @@ export default function App() {
     });
   }, []);
   // Ref mirror so the []-deps ⌥N handler always calls the current createPage.
-  const createPageRef = useRef<((parentId: string | null, type?: 'doc' | 'collection') => Promise<void>) | null>(null);
+  const createPageRef = useRef<((parentId: string | null, type?: PageType) => Promise<void>) | null>(null);
   // The Skills section owns everything under /skills (see SkillsApp). Held as
   // state rather than read during render so that back/forward moves through it,
   // like every other route here.
@@ -847,6 +847,8 @@ export default function App() {
       setLiveDown(false);
       heard();
       void loadPages();
+      // Open dashboards refetch their numbers; events missed during the gap are gone.
+      window.dispatchEvent(new CustomEvent('dworkspace:live'));
     };
     // CLOSED means the browser has given up retrying, which is worth saying at
     // once. CONNECTING is the ordinary state during a two-second hiccup and is
@@ -1143,7 +1145,7 @@ export default function App() {
   }, [pages, currentId, navigate]);
 
   const createPage = useCallback(
-    async (parentId: string | null, type: 'doc' | 'collection' = 'doc') => {
+    async (parentId: string | null, type: PageType = 'doc') => {
       // Root pages land in the selected workspace; children inherit the parent's.
       let p: PageMeta;
       try {

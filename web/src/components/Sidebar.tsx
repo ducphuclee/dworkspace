@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api } from '../api';
 import type { FontPref } from '../App';
-import type { PageMeta, User, Workspace } from '../types';
+import type { PageMeta, PageType, User, Workspace } from '../types';
+import { pageTypeIcon } from '../pageTypes';
 import UserMenu from './UserMenu';
 import WorkspaceMembers from './WorkspaceMembers';
 import WorkspaceRules from './WorkspaceRules';
@@ -26,7 +27,7 @@ import StrandedWorkspaces from './StrandedWorkspaces';
 import { modalOpen, useExclusiveModal, useMenuDismiss } from '../modal';
 import { chordFor, hint, useShortcut } from '../keys';
 import { focusRegion, focusedKey, navItem, useNavRegion, withFocusSurvival } from '../nav';
-import { Sun, Moon, Search, Library, Sparkles, Plus, Table2, FileText, Trash2, LayoutTemplate, Tag, ChevronRight, ChevronDown, Users, Check, Download, Upload, Image, PanelLeftClose, PanelLeftOpen, Pencil, Star, ShieldAlert, ScrollText, Paperclip, SquareArrowOutUpRight, Copy, CornerUpRight, CornerLeftUp, Undo2, X, MoreHorizontal, Settings2, Globe } from 'lucide-react';
+import { Sun, Moon, Search, Library, Sparkles, Plus, Table2, FileText, Trash2, LayoutTemplate, Tag, ChevronRight, ChevronDown, Users, Check, Download, Upload, Image, PanelLeftClose, PanelLeftOpen, Pencil, Star, ShieldAlert, ScrollText, Paperclip, SquareArrowOutUpRight, Copy, CornerUpRight, CornerLeftUp, Undo2, X, MoreHorizontal, Settings2, Globe, LayoutDashboard } from 'lucide-react';
 import { AgentDot } from './AgentBadge';
 import { tagColorClass } from '../tags';
 import { childrenForSection, topLevelForDocs } from '../treeMode';
@@ -56,7 +57,7 @@ interface Props {
   onCollapse: () => void;
   onNavigate: (id: string) => void;
   onOpenInNewTab: (id: string) => void;
-  onCreate: (parentId: string | null, type?: 'doc' | 'collection') => void;
+  onCreate: (parentId: string | null, type?: PageType) => void;
   // Promise-aware: the keyboard path (⌘⌫) has to know when the page is actually
   // gone before it can hand the focus to the next row.
   onTrash: (id: string) => void | Promise<void>;
@@ -126,6 +127,7 @@ interface TreeCtx {
   // The capabilities were always there (onCreate takes a type, onMove takes a
   // null parent) — nothing offered them.
   onCreateChildDb: (id: string) => void;
+  onCreateChildDashboard: (id: string) => void;
   // Which item's ＋ menu is open. Its own state rather than a flag on menuFor:
   // both can be anchored to the same row and only one may ever be open.
   addFor: string | null;
@@ -287,6 +289,7 @@ function SidebarSection({
   count,
   createTitle,
   onCreate,
+  createOptions,
   defaultOpen = true,
   openOnGrowth = false,
   children,
@@ -297,6 +300,8 @@ function SidebarSection({
   count: number;
   createTitle?: string;
   onCreate?: () => void;
+  /** When present, ＋ opens a small menu of these instead of calling onCreate. */
+  createOptions?: { label: string; icon: React.ReactNode; onClick: () => void }[];
   defaultOpen?: boolean;
   /** Open this section when its count grows.
    *
@@ -334,6 +339,9 @@ function SidebarSection({
       }
       return !o;
     });
+  const [createOpen, setCreateOpen] = useState(false);
+  const createRef = useRef<HTMLSpanElement>(null);
+  useMenuDismiss(createOpen, createRef, () => setCreateOpen(false));
 
   return (
     <div className={'sb-section' + (open ? ' open' : '')}>
@@ -349,7 +357,38 @@ function SidebarSection({
             <ChevronRight size={15} />
           </span>
         </button>
-        {onCreate && (
+        {createOptions ? (
+          <span className="sb-section-create" ref={createRef} style={{ position: 'relative' }}>
+            <button
+              className="sb-section-add"
+              title={createTitle}
+              aria-label={createTitle}
+              aria-expanded={createOpen}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!open) toggle();
+                setCreateOpen((o) => !o);
+              }}
+            >
+              <Plus size={14} />
+            </button>
+            {createOpen && (
+              <AnchoredMenu className="menu add-menu">
+                {createOptions.map((o) => (
+                  <button
+                    key={o.label}
+                    onClick={() => {
+                      setCreateOpen(false);
+                      o.onClick();
+                    }}
+                  >
+                    {o.icon} {o.label}
+                  </button>
+                ))}
+              </AnchoredMenu>
+            )}
+          </span>
+        ) : onCreate && (
           <button
             className="sb-section-add"
             title={createTitle}
@@ -397,7 +436,7 @@ function FlatRow({
         <PageIcon
           icon={p.icon}
           size={15}
-          fallback={p.type === 'collection' ? <Table2 size={15} /> : <FileText size={15} />}
+          fallback={pageTypeIcon(p.type, 15)}
         />
       </span>
       <span className="sb-flat-text">
@@ -487,6 +526,14 @@ function AddMenu({ id, ctx }: { id: string; ctx: TreeCtx }) {
         }}
       >
         <Table2 size={16} /> {t('Collection')}
+      </button>
+      <button
+        onClick={() => {
+          ctx.setAddFor(null);
+          ctx.onCreateChildDashboard(id);
+        }}
+      >
+        <LayoutDashboard size={16} /> {t('Dashboard')}
       </button>
     </AnchoredMenu>
   );
@@ -715,7 +762,7 @@ function TreeItem({
         ) : (
           <span className="chevron spacer" />
         )}
-        <span className="tree-icon"><PageIcon icon={p.icon} size={15} fallback={p.type === 'collection' ? <Table2 size={15} /> : <FileText size={15} />} /></span>
+        <span className="tree-icon"><PageIcon icon={p.icon} size={15} fallback={pageTypeIcon(p.type, 15)} /></span>
         <span className="tree-title">{p.title || t('Untitled')}</span>
         {p.shared && (
           <span className="tree-shared" title={t('Shared')}>
@@ -1127,6 +1174,10 @@ export default function Sidebar({
       onCreate(id, 'collection');
       expand(id);
     },
+    onCreateChildDashboard: (id) => {
+      onCreate(id, 'dashboard');
+      expand(id);
+    },
     onMoveToTop: (id) => {
       const roots = (childrenMap.get('') ?? []).filter((k) => k.id !== id);
       onMove(id, null, roots.length ? roots[roots.length - 1].position + 1 : 1);
@@ -1515,7 +1566,7 @@ export default function Sidebar({
             >
               <span className="chevron spacer" />
               <span className="tree-icon">
-                <PageIcon icon={p.icon} size={15} fallback={p.type === 'collection' ? <Table2 size={15} /> : <FileText size={15} />} />
+                <PageIcon icon={p.icon} size={15} fallback={pageTypeIcon(p.type, 15)} />
               </span>
               <span className="tree-title">{p.title || t('Untitled')}</span>
           {/* Same reason as in the table: seeing who is on something should not
@@ -1540,6 +1591,10 @@ export default function Sidebar({
               count={allDocs.length}
               createTitle={t('New page')}
               onCreate={canCreateTop ? () => onCreate(null) : undefined}
+              createOptions={canCreateTop ? [
+                { label: t('Page'), icon: <FileText size={16} />, onClick: () => onCreate(null) },
+                { label: t('Dashboard'), icon: <LayoutDashboard size={16} />, onClick: () => onCreate(null, 'dashboard') },
+              ] : undefined}
             >
               {topDocs.length ? (
                 topDocs.map((p) => <TreeItem key={p.id} p={p} depth={0} ctx={ctx} />)

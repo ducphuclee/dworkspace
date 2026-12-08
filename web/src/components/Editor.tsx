@@ -12,7 +12,7 @@ import { de as coreDe, en as coreEn, es as coreEs, zh as coreZh, zhTW as coreZhT
 import { BlockNoteView } from '@blocknote/mantine';
 import { api, ApiError, materializeQuery } from '../api';
 import { toast } from '../toast';
-import type { Backlink, CollectionConfig, Comment, CommentAnchor, Page, PageMeta, PropOption, Revision, User } from '../types';
+import type { Backlink, CollectionConfig, Comment, CommentAnchor, Page, PageMeta, PageType, PropOption, Revision, User } from '../types';
 import { formatRelative } from '../format';
 import { DworkspaceProvider } from '../collab';
 import { getLocale, plural, t } from '../i18n';
@@ -20,6 +20,8 @@ import PropertyValue from './PropertyValue';
 import { dworkspaceSchema } from '../pageLink';
 import IconPicker from './IconPicker';
 import { PageIcon } from '../pageIcon';
+import { pageTypeSpec } from '../pageTypes';
+import DashboardPage from '../dashboard/DashboardPage';
 import { BlockContext, EmbedDepthContext } from '../blockContext';
 import { revealBlock } from '../revealBlock';
 import { AutomaticSubpages } from '../blocks';
@@ -121,7 +123,7 @@ export interface EditorProps {
   // An embedded page opens beside what you are reading, not instead of it —
   // see the embed block in blocks.tsx.
   onOpenInNewTab: (id: string) => void;
-  onCreatePage: (parentId: string | null, type?: 'doc' | 'collection') => void;
+  onCreatePage: (parentId: string | null, type?: PageType) => void;
   // Deleting was reachable from the sidebar tree only. A database ROW — and any
   // page filed under one — never appears there as a tree item, so nothing in the
   // interface could throw it away: the row menu offers ＋ alone, the board card's
@@ -221,7 +223,7 @@ export default function Editor(props: EditorProps) {
   useShortcut({
     id: 'comments.toggle',
     keys: ['c'],
-    when: () => !!page && page.type !== 'collection',
+    when: () => !!page && pageTypeSpec(page.type).commentable,
     label: () => t('Comments'),
     group: () => t('Page'),
     run: () => {
@@ -338,7 +340,7 @@ export default function Editor(props: EditorProps) {
   // with its own panel. Suppressing the panel alone was not enough: the button
   // stayed, which is a promise the page cannot keep, and the column it holds
   // open stayed with it, so the table rendered 340px narrow beside nothing.
-  const canComment = page.type !== 'collection';
+  const canComment = pageTypeSpec(page.type).commentable;
 
   // The content renders INSIDE PageHeader's .page-body scroller so cover,
   // title and content scroll away together (only the topbar stays fixed).
@@ -372,6 +374,8 @@ export default function Editor(props: EditorProps) {
             onOpenInNewTab={props.onOpenInNewTab}
             onPagesChanged={props.onPagesChanged}
           />
+        ) : page.type === 'dashboard' ? (
+          <DashboardPage key={page.id} page={page} canEdit={props.canEdit} pagesById={props.pagesById} onNavigate={props.onNavigate} />
         ) : (
           <CollabEditor
             key={page.id}
@@ -806,7 +810,7 @@ function PageHeader({
   }, [pageId]);
   // Same rule as in Editor, and it has to be asked here too: this is where the
   // button, the menu entries and the count live.
-  const canComment = page.type !== 'collection';
+  const canComment = pageTypeSpec(page.type).commentable;
   const peers = usePeers(pageId);
   // The counter in the header should be right before anybody has scrolled
   // down — you should SEE that comments exist without going to look.
@@ -1470,7 +1474,7 @@ function PageHeader({
                   className="menu-item"
                   onClick={() => {
                     setOverflowOpen(false);
-                    if (page.type === 'collection') {
+                    if (page.type !== 'doc') {
                       setTimeout(() => window.print(), 50);
                     } else {
                       // A clean standalone print/PDF view — works on mobile too,
@@ -1760,7 +1764,7 @@ function PageHeader({
 
           Only for documents and rows: a database page carries its table down
           here, and anything below that is lost. */}
-      {page.type !== 'collection' && (
+      {page.type === 'doc' && (
         <div className="trail-wrap">
           <NoteTrail pageId={pageId} canWrite={canEdit} />
         </div>
@@ -1824,7 +1828,7 @@ interface CollabProps {
    *  it — see the embed block in blocks.tsx. Travels as far as BlockContext,
    *  which is the only way a custom block can reach it. */
   onOpenInNewTab: (id: string) => void;
-  onCreatePage: (parentId: string | null, type?: 'doc' | 'collection') => void;
+  onCreatePage: (parentId: string | null, type?: PageType) => void;
   onPagesChanged: () => void;
   onReset: () => void;
   /** The panel lists linked references too; the strip under the body stands in
@@ -1971,7 +1975,7 @@ function BlockContent({
   tagColors: Record<string, string>;
   onNavigate: (id: string | null) => void;
   onOpenInNewTab: (id: string) => void;
-  onCreatePage: (parentId: string | null, type?: 'doc' | 'collection') => void;
+  onCreatePage: (parentId: string | null, type?: PageType) => void;
   onPagesChanged: () => void;
   onAddSectionComment?: (blockId: string, snippet: string) => void;
   onOpenCommentAt?: (blockId: string) => void;

@@ -1,7 +1,8 @@
-import { FileText, Table2, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { PageIcon } from '../pageIcon';
 import type { PageMeta } from '../types';
 import { t } from '../i18n';
+import { pageTypeIcon } from '../pageTypes';
 
 // Obsidian-style document tabs (W26). One chip per open page; the active
 // one is highlighted. Middle-click closes, matching browser tabs.
@@ -40,7 +41,7 @@ export default function TabBar({
             }}
           >
             <span className="tab-icon">
-              <PageIcon icon={p?.icon} size={13} fallback={p?.type === 'collection' ? <Table2 size={13} /> : <FileText size={13} />} />
+              <PageIcon icon={p?.icon} size={13} fallback={pageTypeIcon(p?.type, 13)} />
             </span>
             <span className="tab-title">{title}</span>
             <button

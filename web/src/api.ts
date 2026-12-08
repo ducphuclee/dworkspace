@@ -4,10 +4,13 @@ import type {
   Backlink,
   BlueprintEntry,
   CollectionConfig,
+  DashboardConfig,
+  DashboardWidget,
   Me,
   OAuthGrant,
   Page,
   PageMeta,
+  PageType,
   PageChangeProposal,
   PublicFormConfig,
   DworkspaceFile,
@@ -25,6 +28,7 @@ import type {
   UpdateInfo,
   User,
   Webhook,
+  WidgetResult,
   Workspace,
 } from './types';
 import { t } from './i18n';
@@ -352,7 +356,7 @@ export const api = {
   createPage: (
     parentId: string | null,
     title = '',
-    type: 'doc' | 'collection' = 'doc',
+    type: PageType = 'doc',
     props?: Record<string, unknown>,
     workspaceId?: string,
   ) =>
@@ -429,6 +433,12 @@ export const api = {
 
   getCollection: (pageId: string) =>
     req<CollectionConfig>(`/api/collections/${pageId}`).then(normalizeCollectionConfig),
+  getDashboard: (pageId: string) => req<DashboardConfig>(`/api/dashboards/${pageId}`),
+  putDashboard: (pageId: string, patch: Partial<Pick<DashboardConfig, 'layout' | 'widgets' | 'variables'>>) =>
+    req<DashboardConfig>(`/api/dashboards/${pageId}`, { method: 'PUT', body: JSON.stringify(patch) }),
+  queryDashboard: (pageId: string, widgets: DashboardWidget[], today?: string) =>
+    req<{ results: Record<string, WidgetResult> }>(`/api/dashboards/${pageId}/query`, {
+      method: 'POST', body: JSON.stringify({ widgets, today }) }),
   // Who says they are working on what. Filtered per page on the server — the
   // live signal that triggers this carries no content for exactly that reason.
   presence: () =>

@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"salt/server"
+	"dworkspace/server"
 )
 
 // Run main in a child process so its exit status and startup side effects are
 // observable without binding the test runner to the application's lifecycle.
 func TestCLIProcess(t *testing.T) {
-	if os.Getenv("SALT_TEST_CLI") != "1" {
+	if os.Getenv("DWORKSPACE_TEST_CLI") != "1" {
 		return
 	}
-	os.Args = []string{"salt", os.Args[len(os.Args)-1]}
+	os.Args = []string{"dworkspace", os.Args[len(os.Args)-1]}
 	main()
 	os.Exit(0)
 }
@@ -31,8 +31,11 @@ func runCLI(t *testing.T, arg string) (string, string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCLIProcess$", "--", arg)
 	cmd.Env = []string{
-		"SALT_TEST_CLI=1", "SALT_DATA=" + data,
-		"SALT_ADDR=127.0.0.1:0", "SALT_UPDATE_CHECK=0",
+		// The names the server reads (server.Env adds the DWORKSPACE_ prefix).
+		// With the old SALT_ names a command that wrongly started the server
+		// would have bound the default port with ./data.
+		"DWORKSPACE_TEST_CLI=1", "DWORKSPACE_DATA=" + data,
+		"DWORKSPACE_ADDR=127.0.0.1:0", "DWORKSPACE_UPDATE_CHECK=0",
 		"HOME=" + data, "TMPDIR=" + data,
 	}
 	var stdout, stderr bytes.Buffer
@@ -62,7 +65,7 @@ func TestUnknownCommandDoesNotStartServer(t *testing.T) {
 			if stdout != "" {
 				t.Fatalf("unexpected stdout: %q", stdout)
 			}
-			if !strings.Contains(stderr, "unknown command") || !strings.Contains(stderr, arg) || !strings.Contains(stderr, "usage: salt") {
+			if !strings.Contains(stderr, "unknown command") || !strings.Contains(stderr, arg) || !strings.Contains(stderr, "usage: dworkspace") {
 				t.Fatalf("missing command error or usage: %q", stderr)
 			}
 		})

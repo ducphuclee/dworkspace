@@ -94,7 +94,7 @@ func main() {
 			return
 		default:
 			fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
-			fmt.Fprintln(os.Stderr, "usage: salt [backup [file] | restore <file> | version | fix-notion-rows]")
+			fmt.Fprintln(os.Stderr, "usage: dworkspace [backup [file] | restore <file> | version | fix-notion-rows]")
 			os.Exit(2)
 		}
 	}

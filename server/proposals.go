@@ -1787,6 +1787,9 @@ func (s *Server) mcpProposals(u *user, pageID, action, proposalID, markdown, tit
 		if pageID == "" {
 			return "", fmt.Errorf("page_id is required for action=create")
 		}
+		if err := s.refuseDashboardContent(pageID); err != nil {
+			return "", err
+		}
 		if strings.TrimSpace(markdown) == "" {
 			return "", fmt.Errorf("markdown is required for action=create")
 		}

@@ -339,15 +339,33 @@ func (s *Server) mcpExportMarkdown(userID, pageID string, recursive bool) (strin
 	var out strings.Builder
 	var walk func(id string, depth int) error
 	walk = func(id string, depth int) error {
-		var title, content string
-		if err := s.db.QueryRow(`SELECT title, content FROM pages WHERE id = ? AND trashed_at IS NULL`, id).Scan(&title, &content); err != nil {
+		var typ, title, content string
+		if err := s.db.QueryRow(`SELECT type, title, content FROM pages WHERE id = ? AND trashed_at IS NULL`, id).Scan(&typ, &title, &content); err != nil {
 			return fmt.Errorf("page %q not found", id)
 		}
 		if depth > 0 {
 			out.WriteString("\n\n---\n\n")
 		}
-		out.WriteString(strings.Repeat("#", min(depth+1, 6)) + " " + title + "\n\n")
-		out.WriteString(blocksToMarkdown([]byte(content)))
+		if typ == "dashboard" {
+			// A dashboard's body is its widgets, and its Markdown carries its own
+			// title, so it is not given a heading here.
+			p, err := s.getPage(id)
+			if err != nil {
+				return err
+			}
+			u := s.userByID(userID)
+			if u == nil {
+				return fmt.Errorf("page %q not found", id)
+			}
+			md, err := s.dashboardMarkdown(p, u, false)
+			if err != nil {
+				return err
+			}
+			out.WriteString(md)
+		} else {
+			out.WriteString(strings.Repeat("#", min(depth+1, 6)) + " " + title + "\n\n")
+			out.WriteString(blocksToMarkdown([]byte(content)))
+		}
 		if !recursive {
 			return nil
 		}

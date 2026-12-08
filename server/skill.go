@@ -370,6 +370,7 @@ below. ` + "`whoami`" + ` always reports what this particular connection may do.
 | ` + "`set_properties`" + ` | Property values on a row. Relations are ALWAYS a list, even for one. |
 | ` + "`update_schema`" + ` | Add or change columns, including rollups and backrelations. |
 | ` + "`set_view`" + ` / ` + "`delete_view`" + ` | Table, board, calendar, gallery — filters, sorting, grouping. |
+| ` + "`set_dashboard`" + ` | A dashboard's widgets, replaced as one list. ` + "`create_page`" + ` with ` + "`type: \"dashboard\"`" + ` makes one. |
 | ` + "`upload_file`" + ` | A file onto a page. Large ones go over HTTP instead; the error says so. |
 | ` + "`set_trashed`" + ` | Trash and restore. Nothing is destroyed. |
 

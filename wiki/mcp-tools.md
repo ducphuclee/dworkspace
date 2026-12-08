@@ -275,6 +275,7 @@ to it.
 | Orientation | `list`, `search`, `get_page`, `get_links`, `whoami`, `get_workspace`, `get_permissions` |
 | Pages | `create_page`, `update_page`, `write_content`, `duplicate_page`, `set_trashed`, `save_as_template`, `upload_file`, `upload_asset`, `insert_blocks`, `get_asset`, `embed_database` |
 | Databases | `create_database`, `get_collection`, `update_schema`, `query_rows`, `create_rows`, `set_properties`, `set_view`, `delete_view` |
+| Dashboards | `set_dashboard` (and `create_page` with `type: "dashboard"`) |
 | History and talk | `revisions`, `proposals`, `comments`, `delete_comment`, `note` |
 | Sharing | `set_sharing` |
 | Workspaces | `propose_workspace_rules` |
@@ -399,6 +400,11 @@ Read one page as Markdown.
 A document comes back as `# Icon Title` followed by the body. A **database**
 comes back as a Markdown table of its rows: a Title column plus one column per
 property, with select option ids resolved to their names.
+
+A **dashboard** comes back as its widgets, each with the answer it gives the
+caller now, followed by a `## Configuration` section: the widgets as the JSON
+[set_dashboard](#set_dashboard) takes. Edit that JSON and send the whole list
+back. See [Dashboards](#dashboards).
 
 #### A long page comes back as an outline
 
@@ -598,10 +604,12 @@ which is also what you get for a page you may not read.
 | Parameter | Type | Required |
 | --- | --- | --- |
 | `title` | string | yes |
+| `type` | string | no: `doc` (the default) or `dashboard` |
 | `template_id` | string | no |
 | `parent_id` | string | no |
 | `workspace_id` | string | yes, once you can reach more than one — see [Saying which workspace you mean](#saying-which-workspace-you-mean) |
 | `markdown` | string | no |
+| `widgets` | array | no: type `dashboard` only |
 | `icon` | string | no |
 | `properties` | object | no |
 | `cover` | string | no |
@@ -615,6 +623,12 @@ Until a human publishes it, there is no page row, Documents tree entry, search
 index entry, graph/backlink materialization, or `page.created` event. Rejecting
 it leaves no page garbage. Publish atomically creates the page with the reviewed
 title, body, metadata, and selected links, then returns its id and review state.
+
+A dashboard is the exception. `create_page` with `type: "dashboard"` proposes
+nothing: the page exists at once, the same way `create_database` makes a database,
+for any account that may write to the workspace. Its body is its widgets, so
+`markdown`, `template_id`, `properties`, `cover`, `description` and `tags` are
+refused with it. See [Dashboards](#dashboards).
 
 Three things decide where the proposed page lands. `parent_id` puts it under that page —
 and if that page is a **database**, the new page is a **row** in it. With no
@@ -1166,6 +1180,71 @@ deliberate choice and not a value an agent lands on by mistake.
 
 Errors: `cannot delete the last view — a database needs at least one`;
 `view "…" not found — call get_collection for the ids`.
+
+## Dashboards
+
+A dashboard's body is its widgets, not Markdown. Creating one is `create_page`
+with `type: "dashboard"`; reading one is `get_page`; changing its widgets is
+`set_dashboard`. [Dashboards](dashboards.md) explains what the widgets mean and
+what each one shows.
+
+### set_dashboard
+
+Replaces a dashboard's widgets, and its layout when you pass one. It is a write:
+it needs a write token and an account that may write the page.
+
+| Parameter | Type | Required |
+| --- | --- | --- |
+| `page_id` | string | yes |
+| `workspace_id` | string | yes, once you can reach more than one — see [Saying which workspace you mean](#saying-which-workspace-you-mean) |
+| `widgets` | array | yes, unless you pass only `layout` |
+| `layout` | object | no: kept as stored when omitted, e.g. `{"columns":12}` |
+
+`widgets` is the whole list, not a patch: a widget you leave out is removed. To
+change one widget, `get_page` the dashboard, edit its configuration and send
+every widget back.
+
+Each widget is an object:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | 1 to 64 letters, digits, `_` or `-`. Unique on the dashboard. |
+| `type` | `metric`, `bar`, `line`, `pie`, `table` or `text`. |
+| `title` | Up to 200 characters. |
+| `w`, `h` | Column span 1 to 12 (default 4), row span 1 to 12 (default 2). |
+| `source` | The id of a collection page you can read. Required for every type but `text`. |
+| query | How the source is asked. Not used by `text`. See below. |
+| `text` | `text` widgets only, up to 10000 characters. |
+
+Inside query:
+
+| Field | Meaning |
+| --- | --- |
+| `aggregate` | `count` (the default), `sum`, `avg`, `min` or `max`. |
+| `property` | The number property that `sum`, `avg`, `min` and `max` work on. |
+| `groupBy` | The property a `bar`, `line` or `pie` groups by. Required there, and not allowed on `metric` or `table`. |
+| `bucket` | `day`, `month` or `year`, for a date `groupBy`. |
+| `filters` | Conditions ANDed together, each `{property, op, value}` as in `query_rows`. |
+| `filterGroups` | OR-ed groups; the conditions inside one group are ANDed. |
+| `sort` | Groups: `value_desc`, `value_asc`, `key_asc` or `key_desc`. Table: `property:asc` or `property:desc`. |
+| `limit` | Buckets (default 20, max 50), or table rows (default 10, max 50). |
+| `columns` | Table only: the property ids shown, up to 12. |
+
+Property ids come from `get_collection` on the source. A widget that names a
+source you cannot read is refused with the same answer as a missing one, so a
+caller cannot tell the two apart.
+
+Returns `Dashboard <id> saved with N widgets.` Errors are the sentences the
+interface gets for a rejected save: `a dashboard can have at most 48 widgets`;
+`widget ids must be unique`; `widgets must be an array of widget objects`;
+`widgets is required: the complete list of widgets, or [] to empty the dashboard`;
+`That collection is not available here.`. `page <id> is not a dashboard` answers a
+document or any other page type, and `page "<id>" not found` answers an account
+that may only read the page.
+
+A dashboard refuses the content tools: `write_content`, `insert_blocks` and
+`proposals` with `action: "create"` answer `page <id> is a dashboard: its body is
+its widgets. Use set_dashboard.`
 
 ## History, comments and notes
 

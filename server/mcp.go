@@ -253,10 +253,12 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "create_page",
-		"description": "Create a new document, optionally under a parent and with initial Markdown content. If your account is an ADMIN of the target workspace the page exists straight away; otherwise it becomes a proposal and no page is created, indexed or visible in the Documents tree until a human publishes it in the review workspace. The answer tells you which happened. Cover, tags, description, deterministic fact constraints and conservative related-document candidates can be included either way.",
+		"description": "Create a new document, optionally under a parent and with initial Markdown content. If your account is an ADMIN of the target workspace the page exists straight away; otherwise it becomes a proposal and no page is created, indexed or visible in the Documents tree until a human publishes it in the review workspace. The answer tells you which happened. Cover, tags, description, deterministic fact constraints and conservative related-document candidates can be included either way. With type \"dashboard\" nothing is proposed: the dashboard is created directly, like create_database, and its body is its widgets (see set_dashboard for their shape).",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
 				"title":              map[string]any{"type": "string"},
+				"type":               map[string]any{"type": "string", "description": "doc (the default) | dashboard. A dashboard takes widgets instead of markdown, template_id, properties, cover, description or tags."},
+				"widgets":            map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "type dashboard only: the widgets, in the shape set_dashboard documents. Omit to create an empty dashboard."},
 				"template_id":        map[string]any{"type": "string", "description": "Build the page from a template instead of from scratch — call list with kind=\"templates\" for the ids. Only title applies alongside it."},
 				"parent_id":          map[string]any{"type": "string", "description": "Optional parent page id. Pass a database id to create a ROW in that database."},
 				"workspace_id":       map[string]any{"type": "string", "description": "Which workspace you are writing into. REQUIRED once you can reach more than one, even when a parent_id or page_id already implies it: you state which workspace you mean, the server checks it against where the target actually lives, and refuses if the two disagree. That check is the point — it catches the case where you resolved the right workspace but then picked an object from a similarly named one. Call list with kind=\"workspaces\" for the ids."},
@@ -549,6 +551,50 @@ var mcpTools = []map[string]any{
 				"filters":       map[string]any{"type": "array", "items": filterConditionSchema(), "description": "Conditions ANDed together, shaped like query_rows' filter. A board people actually work in usually needs one: without \"status is_not done\" the finished column grows forever and pushes the work aside. Pass [] to clear. A view keeps flat filters only, because that is all the interface shows; OR groups work in query_rows. On a date property a value can be a relative day (today, yesterday, tomorrow, today-1M), resolved on the day each query runs."},
 				"sort":          map[string]any{"type": "string", "description": "\"propertyId:asc\" or \"propertyId:desc\", the same spelling query_rows uses. Pass \"\" to clear."},
 				"hidden":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Property ids to hide in this view. Pass [] to show all."},
+			},
+			"required": []string{"page_id"}},
+	},
+	{
+		"name":        "set_dashboard",
+		"annotations": overwrites,
+		"description": "Replace a dashboard's widgets with the list you send — the WHOLE list, not a patch — and its layout when you pass one. " +
+			"Each widget: id (1-64 letters, digits, _ or -, unique on the dashboard); type (metric | bar | line | pie | table | text); title (up to 200 characters); " +
+			"w (column span 1-12, default 4); h (row span 1-12, default 2); source (the id of a collection you can read — required for every type but text); " +
+			"query (not for text): aggregate (count | sum | avg | min | max, default count), property (the number property sum/avg/min/max add up), " +
+			"groupBy (the property a bar, line or pie groups by — required there, not allowed on metric or table), bucket (day | month | year, for a date groupBy), " +
+			"filters (conditions ANDed), filterGroups (OR-ed groups of AND-ed conditions), sort (groups: value_desc | value_asc | key_asc | key_desc; table: property:asc or property:desc), " +
+			"limit (buckets, default 20, max 50; table rows, default 10, max 50), columns (table: the property ids shown, up to 12); " +
+			"text (text widgets only, up to 10000 characters). Property ids come from get_collection on the source. " +
+			"get_page on the dashboard returns its current configuration as JSON — read it, change it, and send the full widgets list back.",
+		"inputSchema": map[string]any{"type": "object",
+			"properties": map[string]any{
+				"page_id":      map[string]any{"type": "string", "description": "The dashboard's page id."},
+				"workspace_id": map[string]any{"type": "string", "description": "Which workspace you believe this dashboard is in. REQUIRED once you can reach more than one, the same as write_content."},
+				"widgets": map[string]any{"type": "array", "description": "The complete widget list (max 48). Omit it to change only the layout.", "items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"id":     map[string]any{"type": "string"},
+						"type":   map[string]any{"type": "string", "description": "metric | bar | line | pie | table | text"},
+						"title":  map[string]any{"type": "string"},
+						"w":      map[string]any{"type": "integer", "description": "Column span 1-12, default 4"},
+						"h":      map[string]any{"type": "integer", "description": "Row span 1-12, default 2"},
+						"source": map[string]any{"type": "string", "description": "Collection page id. Required except for text."},
+						"query": map[string]any{"type": "object", "properties": map[string]any{
+							"aggregate":    map[string]any{"type": "string", "description": "count (default) | sum | avg | min | max"},
+							"property":     map[string]any{"type": "string", "description": "Number property for sum/avg/min/max"},
+							"groupBy":      map[string]any{"type": "string", "description": "bar/line/pie only: the property to group by"},
+							"bucket":       map[string]any{"type": "string", "description": "day | month | year, for a date groupBy"},
+							"filters":      map[string]any{"type": "array", "items": filterConditionSchema(), "description": "Conditions ANDed together"},
+							"filterGroups": map[string]any{"type": "array", "items": map[string]any{"type": "array", "items": filterConditionSchema()}, "description": "OR groups; each group's conditions are ANDed"},
+							"sort":         map[string]any{"type": "string", "description": "Groups: value_desc | value_asc | key_asc | key_desc. Table: propertyId:asc or propertyId:desc"},
+							"limit":        map[string]any{"type": "integer", "description": "Buckets (default 20, max 50) or table rows (default 10, max 50)"},
+							"columns":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Table only: property ids, up to 12"},
+						}},
+						"text": map[string]any{"type": "string", "description": "Text widgets only, up to 10000 characters"},
+					},
+					"required": []string{"id", "type"},
+				}},
+				"layout": map[string]any{"type": "object", "description": "Optional. A JSON object, e.g. {\"columns\":12}. Kept as it is when omitted."},
 			},
 			"required": []string{"page_id"}},
 	},
@@ -1078,6 +1124,10 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 		FactReview         json.RawMessage `json:"fact_review"`
 		RelatedCandidates  json.RawMessage `json:"related_candidates"`
 		SelectedRelatedIDs []string        `json:"selected_related_ids"`
+		// Dashboards: create_page with type "dashboard" and set_dashboard. Raw,
+		// so an absent list is told apart from an empty one (mcp_dashboards.go).
+		Widgets json.RawMessage `json:"widgets"`
+		Layout  json.RawMessage `json:"layout"`
 
 		ExpectedMinutes int  `json:"expected_minutes"`
 		Done            bool `json:"done"`
@@ -1201,7 +1251,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 				return "", fmt.Errorf("page %q not found", args.PageID)
 			}
 		case "write_content", "update_page", "set_trashed", "upload_file", "upload_asset", "insert_blocks", "set_properties", "duplicate_page",
-			"embed_database", "update_schema", "set_view", "delete_view", "create_rows", "set_sharing":
+			"embed_database", "update_schema", "set_view", "delete_view", "create_rows", "set_sharing", "set_dashboard":
 			// set_trashed comes along here: canWrite checks only workspace and
 			// role, not the trash — so a trashed page stays checkable, or nobody
 			// could ever restore it.
@@ -1273,6 +1323,15 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			if err != nil {
 				return "", err
 			}
+			if p.Type == "dashboard" {
+				// The config is the page: its widgets with the answers they give
+				// u now, and the JSON an agent edits with set_dashboard.
+				md, err := s.dashboardMarkdown(p, u, true)
+				if err != nil {
+					return "", err
+				}
+				return wrapUntrusted(md + trail), nil
+			}
 			if p.Type == "collection" {
 				md, err := s.collectionMarkdown(p, userID)
 				if err != nil {
@@ -1289,11 +1348,30 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			}
 			return wrapUntrusted(md + trail), nil
 		case "insert_blocks":
+			if err := s.refuseDashboardContent(args.PageID); err != nil {
+				return "", err
+			}
 			if err := s.mcpInsertBlocks(args.PageID, args.Blocks, args.BeforeBlockID, args.AfterBlockID); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Inserted blocks into page %s", args.PageID), nil
 		case "create_page":
+			// A dashboard is structured configuration, not prose, so it is created
+			// directly, the way create_database is (mcp_dashboards.go).
+			switch args.Type {
+			case "", "doc":
+				if mcpArgSent(args.Widgets) {
+					return "", fmt.Errorf("widgets apply only to type dashboard")
+				}
+			case "dashboard":
+				if args.Markdown != "" || args.TemplateID != "" || mcpArgSent(args.Properties) ||
+					args.Cover != "" || args.Description != "" || args.Tags != nil {
+					return "", fmt.Errorf("a dashboard takes widgets, not markdown, template_id, properties, cover, description or tags")
+				}
+				return s.mcpCreateDashboard(u, args.Title, parentID, args.WorkspaceID, args.Icon, args.Widgets)
+			default:
+				return "", fmt.Errorf("unknown page type %q — use doc (the default) or dashboard", args.Type)
+			}
 			// template_id replaces create_from_template: same act, one entry point.
 			if args.TemplateID != "" {
 				return s.mcpCreateFromTemplate(u, args.TemplateID, args.Title)
@@ -1632,10 +1710,18 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 		case "save_as_template":
 			return s.mcpSaveAsTemplate(u, args.PageID)
 		case "write_content":
+			if err := s.refuseDashboardContent(args.PageID); err != nil {
+				return "", err
+			}
 			if err := s.mcpConfirmPageWorkspace(u, args.WorkspaceID, args.PageID, "that page"); err != nil {
 				return "", err
 			}
 			return s.mcpWriteContent(u, args.PageID, args.Markdown, args.Mode)
+		case "set_dashboard":
+			if err := s.mcpConfirmPageWorkspace(u, args.WorkspaceID, args.PageID, "that dashboard"); err != nil {
+				return "", err
+			}
+			return s.mcpSetDashboard(u, args.PageID, args.Widgets, args.Layout)
 		case "revisions":
 			return s.mcpRevisions(u, args.PageID, args.Action, args.RevisionID, args.Limit)
 		case "proposals":
@@ -1702,7 +1788,7 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 		// property — the generic one here has no way to know what changed, and
 		// two entries for one call would make the log lie about how much
 		// happened.
-		if name != "working_on" && name != "note" && name != "set_properties" && name != "proposals" && name != "skill_push" && name != "create_page" && !(name == "write_content" && args.Mode == "replace") {
+		if name != "working_on" && name != "note" && name != "set_properties" && name != "proposals" && name != "skill_push" && name != "create_page" && name != "set_dashboard" && !(name == "write_content" && args.Mode == "replace") {
 			ws := s.pageWorkspace(args.PageID)
 			if ws == "" {
 				ws = s.mcpAuditWorkspace(u, name, parentID, args.DatabaseID, args.TemplateID, args.WorkspaceID, result)

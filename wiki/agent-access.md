@@ -195,6 +195,11 @@ that can search your whole instance still cannot put a PDF into it.
 Tools that do both, like page history and comments, are judged per action:
 reading a revision is a read, restoring one is a write.
 
+A dashboard follows the same rule. `get_page` on a dashboard is a read, and its
+widgets are answered for the account the credential belongs to, so a read-only
+token sees the numbers that account may see and no more. `set_dashboard` changes
+the widgets and is refused to a read-only token like any other write.
+
 The two ways in default differently when the request is unclear, and it is worth
 knowing which is which:
 

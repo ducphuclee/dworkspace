@@ -251,10 +251,27 @@ and each result has a `kind`:
 Read the `error` code, not the sentence. `unavailable` covers a missing source and
 a source the caller may not read alike, so a caller cannot tell them apart.
 
+## Over MCP
+
+An agent works with a dashboard through three calls. The widget shape is in the
+[MCP tools](mcp-tools.md#set_dashboard) reference.
+
+- `create_page` with `type: "dashboard"` creates one directly, the way
+  `create_database` makes a database. Nothing is proposed. The `widgets` are
+  checked before the page is written, so a refused widget leaves no page behind.
+  A dashboard takes widgets in place of `markdown`, `template_id`, `properties`,
+  `cover`, `description` and `tags`, and those are refused with it.
+- `get_page` on a dashboard returns each widget with the answer it gives the
+  caller now, and a `## Configuration` section holding the widgets as JSON.
+- `set_dashboard` replaces the widget list, and the layout when one is sent. Each
+  save is logged as an agent save, like the one the REST API makes.
+
+Content tools refuse a dashboard, because its body is its widgets: `write_content`,
+`insert_blocks` and a proposal with Markdown all answer that it is a dashboard
+and to use `set_dashboard`.
+
 ## What it does not do (yet)
 
-- **No MCP tools.** Agents cannot create, read or change a dashboard through MCP.
-  They use the REST API, or the interface.
 - **One source per widget.** A widget reads one collection. Nothing joins two.
 - **No widgets across workspaces.** A source must be in the dashboard's workspace.
 - **No history.** A chart shows the rows as they are now. Grouping by a date

@@ -6,6 +6,10 @@ import (
 	"net/http"
 )
 
+// errDashboardSource is the one answer for a collection a saver may not use,
+// whether it is missing or forbidden: the caller cannot tell the two apart.
+var errDashboardSource = errors.New("That collection is not available here.")
+
 // dashboardPage reports the workspace and title of a dashboard page, and
 // whether the id names a dashboard at all.
 func (s *Server) dashboardPage(id string) (ws, title string, ok bool) {
@@ -40,8 +44,7 @@ func (s *Server) handlePutDashboard(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 404, "not a dashboard")
 		return
 	}
-	ws, title, ok := s.dashboardPage(id)
-	if !ok {
+	if _, _, ok := s.dashboardPage(id); !ok {
 		httpError(w, 404, "not a dashboard")
 		return
 	}
@@ -85,12 +88,46 @@ func (s *Server) handlePutDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		cfg.Widgets = widgets
 	}
-	cfg.ConfigVersion = dashboardConfigVersion
+	u := requestUser(r)
+	saved, err := s.saveDashboard(u, id, cfg, "human", u.Name)
+	if err != nil {
+		var issue *dashIssue
+		switch {
+		case errors.As(err, &issue):
+			data := map[string]any{"reason": issue.Code}
+			for k, v := range issue.Params {
+				data[k] = v
+			}
+			httpErrorData(w, 400, "dashboard_invalid", issue.Message, data)
+		case errors.Is(err, errDashboardSource):
+			httpErrorCode(w, 400, "dashboard_source", errDashboardSource.Error())
+		default:
+			httpError(w, 500, err.Error())
+		}
+		return
+	}
+	writeJSON(w, saved)
+}
+
+// saveDashboard validates next (validateDashboard fills defaults), checks that
+// every source NEW compared with the stored config passes
+// dashboardSourceReadable, upserts the row, bumps pages.updated_at, writes the
+// audit entry, then pagesChanged() and rowsChanged(pageID). Errors are a
+// *dashIssue, errDashboardSource, or a DB error. Returns what is stored.
+func (s *Server) saveDashboard(u *user, pageID string, next dashboardConfig, actorType, actorName string) (dashboardConfig, error) {
+	ws, title, ok := s.dashboardPage(pageID)
+	if !ok {
+		return dashboardConfig{}, errors.New("not a dashboard")
+	}
+	stored, err := s.loadDashboard(pageID)
+	if err != nil {
+		return dashboardConfig{}, err
+	}
+	next.ConfigVersion = dashboardConfigVersion
 	// Validation fills the defaults in place, so what is stored below is the
 	// config with W, H, aggregate and limit already settled.
-	if msg := validateDashboard(&cfg); msg != "" {
-		httpErrorCode(w, 400, "dashboard_invalid", msg)
-		return
+	if iss := validateDashboard(&next); iss != nil {
+		return dashboardConfig{}, iss
 	}
 	// Only a source the saver did not already have has to pass the viewer
 	// check: a widget someone else put on a collection this saver cannot read
@@ -99,45 +136,44 @@ func (s *Server) handlePutDashboard(w http.ResponseWriter, r *http.Request) {
 	for _, src := range dashboardSources(stored.Widgets) {
 		had[src] = true
 	}
-	for _, src := range dashboardSources(cfg.Widgets) {
-		if !had[src] && !s.dashboardSourceOK(r, id, src) {
-			httpErrorCode(w, 400, "dashboard_source", "That collection is not available here.")
-			return
+	for _, src := range dashboardSources(next.Widgets) {
+		if !had[src] && !s.dashboardSourceReadable(u, ws, src) {
+			return dashboardConfig{}, errDashboardSource
 		}
 	}
 
-	widgetsJSON, err := json.Marshal(cfg.Widgets)
+	widgetsJSON, err := json.Marshal(next.Widgets)
 	if err != nil {
-		httpError(w, 500, err.Error())
-		return
+		return dashboardConfig{}, err
 	}
 	ts := now()
 	if _, err := s.db.Exec(`INSERT INTO dashboards (page_id, layout, widgets, variables, config_version, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(page_id) DO UPDATE SET layout = excluded.layout, widgets = excluded.widgets,
 			variables = excluded.variables, config_version = excluded.config_version, updated_at = excluded.updated_at`,
-		id, string(cfg.Layout), string(widgetsJSON), string(cfg.Variables), dashboardConfigVersion, ts); err != nil {
-		httpError(w, 500, err.Error())
-		return
+		pageID, string(next.Layout), string(widgetsJSON), string(next.Variables), dashboardConfigVersion, ts); err != nil {
+		return dashboardConfig{}, err
 	}
-	if _, err := s.db.Exec(`UPDATE pages SET updated_at = ? WHERE id = ?`, ts, id); err != nil {
-		httpError(w, 500, err.Error())
-		return
+	if _, err := s.db.Exec(`UPDATE pages SET updated_at = ? WHERE id = ?`, ts, pageID); err != nil {
+		return dashboardConfig{}, err
 	}
-	u := requestUser(r)
-	s.audit("human", u.ID, u.Name, "update_dashboard", id, ws, title)
+	s.audit(actorType, u.ID, actorName, "update_dashboard", pageID, ws, title)
 	s.pagesChanged()
 	// The open dashboard in other tabs reloads its config on this signal.
-	s.rowsChanged(id)
-	cfg.UpdatedAt = ts
-	writeJSON(w, cfg)
+	s.rowsChanged(pageID)
+	next.UpdatedAt = ts
+	return next, nil
 }
 
-// dashboardSourceOK is the viewer's check on a collection a widget reads: it
-// must exist, be live, be a real collection, sit in the dashboard's own
-// workspace, and be readable by the request. Every failure gives the same
-// answer, so a caller cannot tell a missing page from a forbidden one.
-func (s *Server) dashboardSourceOK(r *http.Request, dashID, src string) bool {
+// dashboardSourceReadable is the viewer's check on a collection a widget
+// reads: it must exist, be live, be a real collection with a collections row,
+// sit in the dashboard's own workspace dashWS, and be readable by u. Every
+// failure gives the same answer, so a caller cannot tell a missing page from
+// a forbidden one.
+func (s *Server) dashboardSourceReadable(u *user, dashWS, src string) bool {
+	if u == nil {
+		return false
+	}
 	var ws, typ string
 	var live bool
 	var collections int
@@ -150,8 +186,15 @@ func (s *Server) dashboardSourceOK(r *http.Request, dashID, src string) bool {
 	if typ != "collection" || !live || collections == 0 {
 		return false
 	}
-	if ws != s.pageWorkspace(dashID) {
+	// The source sits in dashWS, so checking its workspace's credential rule
+	// is the same as checking the request's (canReadReq).
+	if ws != dashWS {
 		return false
 	}
-	return s.canReadReq(r, src)
+	return s.canRead(u.ID, src) && s.credentialMayEnter(u, ws)
+}
+
+// dashboardSourceOK is dashboardSourceReadable for a request on a dashboard.
+func (s *Server) dashboardSourceOK(r *http.Request, dashID, src string) bool {
+	return s.dashboardSourceReadable(requestUser(r), s.pageWorkspace(dashID), src)
 }

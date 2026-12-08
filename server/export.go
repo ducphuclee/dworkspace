@@ -424,6 +424,24 @@ func (s *Server) handleExportPage(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 500, err.Error())
 		return
 	}
+	// A dashboard's body is its widgets: it exports as their Markdown, and the
+	// HTML export is built from that same text so both show one content.
+	var dashMD string
+	if p.Type == "dashboard" {
+		dashMD, err = s.dashboardMarkdown(p, requestUser(r), false)
+		if err != nil {
+			httpError(w, 500, err.Error())
+			return
+		}
+		if r.URL.Query().Get("format") == "html" {
+			blocks, err := mdToBlocksJSON(dashMD)
+			if err != nil {
+				httpError(w, 500, err.Error())
+				return
+			}
+			p.Content = json.RawMessage(blocks)
+		}
+	}
 	// HTML export (?format=html) is offered for document pages — real structure
 	// for opening in a browser or importing elsewhere. Databases stay Markdown
 	// (a table is the faithful representation of their rows).
@@ -455,6 +473,8 @@ func (s *Server) handleExportPage(w http.ResponseWriter, r *http.Request) {
 			httpError(w, 500, err.Error())
 			return
 		}
+	} else if p.Type == "dashboard" {
+		md = dashMD
 	} else {
 		md = pageMarkdown(p)
 	}

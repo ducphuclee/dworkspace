@@ -132,6 +132,23 @@ func dashExpectError(t *testing.T, res map[string]widgetResult, id, code string)
 	}
 }
 
+// dashExpectIssue asserts an invalid widget carries the issue code the browser
+// words, not only the generic "invalid" kind.
+func dashExpectIssue(t *testing.T, res map[string]widgetResult, id, issue string) {
+	t.Helper()
+	r, ok := res[id]
+	if !ok {
+		t.Errorf("no result for widget %q", id)
+		return
+	}
+	if r.Error != "invalid" || r.Code != issue {
+		t.Errorf("widget %q = error %q code %q, want invalid %q", id, r.Error, r.Code, issue)
+	}
+	if r.Message == "" {
+		t.Errorf("widget %q: invalid result has no English message", id)
+	}
+}
+
 func TestDashboardCountDependsOnViewer(t *testing.T) {
 	f := newDashQueryFixture(t)
 	widgets := `[{"id":"all","type":"metric","source":"` + f.col + `"},` +
@@ -365,12 +382,22 @@ func TestDashboardInvalidWidgetsAnswerAlone(t *testing.T) {
 		`{"id":"text","type":"metric","source":"` + f.col + `","query":{"aggregate":"sum","property":"status"}},` +
 		`{"id":"bucket","type":"bar","source":"` + f.col + `","query":{"groupBy":"status","bucket":"month"}},` +
 		`{"id":"unknown","type":"donut","source":"` + f.col + `"},` +
+		`{"id":"ghostprop","type":"metric","source":"` + f.col + `","query":{"aggregate":"sum","property":"nope"}},` +
+		`{"id":"ghostgroup","type":"bar","source":"` + f.col + `","query":{"groupBy":"nope"}},` +
 		`{"id":"ok","type":"metric","source":"` + f.col + `"}]`
 	res := dashQuery(t, f.s, f.memberCookie, f.dash, widgets)
 	dashExpectError(t, res, "calc", "invalid")
 	dashExpectError(t, res, "text", "invalid")
 	dashExpectError(t, res, "bucket", "invalid")
 	dashExpectError(t, res, "unknown", "invalid")
+	dashExpectError(t, res, "ghostprop", "invalid")
+	dashExpectError(t, res, "ghostgroup", "invalid")
+	dashExpectIssue(t, res, "calc", "computed_not_aggregatable")
+	dashExpectIssue(t, res, "text", "aggregate_needs_number")
+	dashExpectIssue(t, res, "bucket", "bucket_needs_date")
+	dashExpectIssue(t, res, "unknown", "widget_type_unknown")
+	dashExpectIssue(t, res, "ghostprop", "property_unknown")
+	dashExpectIssue(t, res, "ghostgroup", "group_by_unknown")
 	// The valid widget in the same request still answers.
 	dashExpectValue(t, res, "ok", 4)
 }

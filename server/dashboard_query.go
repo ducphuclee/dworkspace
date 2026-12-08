@@ -28,6 +28,8 @@ type widgetResult struct {
 	Rows      []map[string]any `json:"rows,omitempty"`      // kind rows, as collectionRowsQuery returns them
 	Total     int              `json:"total,omitempty"`
 	Error     string           `json:"error,omitempty"`   // unavailable|invalid|timeout|failed
+	Code      string           `json:"code,omitempty"`    // invalid: which rule broke (see dashIssue)
+	Params    map[string]any   `json:"params,omitempty"`  // invalid: the values the message needs
 	Message   string           `json:"message,omitempty"` // English detail for invalid
 }
 
@@ -70,13 +72,25 @@ func (s *Server) aggregateWidget(ctx context.Context, u *user, w dashboardWidget
 	if agg == "" {
 		agg = "count"
 	}
+	// A stored id the schema no longer has (a renamed or deleted property)
+	// is named, not silently counted as an empty column.
+	if q.Property != "" {
+		if _, ok := types[q.Property]; !ok {
+			return invalidResult("property_unknown", "This collection has no property "+q.Property+".", map[string]any{"property": q.Property})
+		}
+	}
+	if q.GroupBy != "" {
+		if _, ok := types[q.GroupBy]; !ok {
+			return invalidResult("group_by_unknown", "This collection has no property "+q.GroupBy+" to group by.", map[string]any{"property": q.GroupBy})
+		}
+	}
 	if agg != "count" {
 		t := types[q.Property]
 		switch {
 		case computedPropTypes[t]:
-			return invalidResult("Computed properties (formula, rollup, relation) cannot be aggregated yet.")
+			return invalidResult("computed_not_aggregatable", "Computed properties (formula, rollup, relation) cannot be aggregated yet.", nil)
 		case t != "number":
-			return invalidResult(aggLabel(agg) + " needs a number property.")
+			return invalidResult("aggregate_needs_number", aggLabel(agg)+" needs a number property.", map[string]any{"aggregate": agg})
 		}
 	}
 
@@ -125,10 +139,10 @@ func (s *Server) aggregateWidget(ctx context.Context, u *user, w dashboardWidget
 
 	gt := types[q.GroupBy]
 	if !groupablePropTypes[gt] {
-		return invalidResult("Group by needs a property of type select, multiselect, person, checkbox, text, url, date or number.")
+		return invalidResult("group_by_type", "Group by needs a property of type select, multiselect, person, checkbox, text, url, date or number.", nil)
 	}
 	if q.Bucket != "" && gt != "date" {
-		return invalidResult("Buckets apply to date properties only.")
+		return invalidResult("bucket_needs_date", "Buckets apply to date properties only.", nil)
 	}
 	limit := q.Limit
 	if limit <= 0 {
@@ -269,8 +283,10 @@ func groupOrder(typ, sortParam string) string {
 	return "agg IS NULL, agg DESC, gk ASC"
 }
 
-func invalidResult(msg string) widgetResult {
-	return widgetResult{Kind: "error", Error: "invalid", Message: msg}
+// invalidResult answers a widget that cannot be computed as asked. The code
+// and params let the browser word it; msg is the English fallback.
+func invalidResult(code, msg string, params map[string]any) widgetResult {
+	return widgetResult{Kind: "error", Error: "invalid", Code: code, Params: params, Message: msg}
 }
 
 // failedResult maps a failed query to a code: a deadline is a timeout, any
@@ -321,8 +337,8 @@ func (s *Server) handleDashboardQuery(w http.ResponseWriter, r *http.Request) {
 	results := map[string]widgetResult{}
 	for i := range body.Widgets {
 		dw := body.Widgets[i]
-		if msg := validateWidget(&dw); msg != "" {
-			results[dw.ID] = invalidResult(msg)
+		if iss := validateWidget(&dw); iss != nil {
+			results[dw.ID] = invalidResult(iss.Code, iss.Message, iss.Params)
 			continue
 		}
 		if dw.Type == "text" {

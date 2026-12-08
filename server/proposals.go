@@ -848,7 +848,7 @@ func (s *Server) insertProposedPageTx(tx *sql.Tx, u *user, p pageChangeProposal,
 	}
 	pageID := newID()
 	if _, err := tx.Exec(`INSERT INTO pages (id, parent_id, title, icon, cover, content, props, tags, description, position, created_at, updated_at, type, workspace_id, owner_id, visibility) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		pageID, nullIfEmptyPtr(p.TargetParentID), p.ProposedTitle, p.ProposedIcon, p.ProposedCover, content, string(p.ProposedProps), string(normalizeTags(p.ProposedTags)), p.ProposedDesc, pos, ts, ts, p.ProposedType, p.TargetWorkspace, u.ID, "workspace"); err != nil {
+		pageID, nullIfEmptyPtr(p.TargetParentID), p.ProposedTitle, p.ProposedIcon, p.ProposedCover, content, string(p.ProposedProps), string(normalizeTags(p.ProposedTags)), p.ProposedDesc, pos, ts, ts, normalizePageType(p.ProposedType), p.TargetWorkspace, u.ID, "workspace"); err != nil {
 		return "", "", err
 	}
 	return pageID, content, nil

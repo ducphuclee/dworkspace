@@ -65,6 +65,19 @@ func dashErrCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return e.Code
 }
 
+// dashErrReason reads the reason a dashboard_invalid answer names: the issue
+// code the browser words.
+func dashErrReason(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var e struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatalf("error body is not JSON: %s", rec.Body.String())
+	}
+	return e.Reason
+}
+
 // dashStoredWidgets reads the widgets column straight from the table.
 func dashStoredWidgets(t *testing.T, s *Server, id string) []dashboardWidget {
 	t.Helper()
@@ -170,6 +183,9 @@ func TestDashboardPutValidates(t *testing.T) {
 		if code := dashErrCode(t, rec); code != "dashboard_invalid" {
 			t.Errorf("code = %q, want dashboard_invalid", code)
 		}
+		if reason := dashErrReason(t, rec); reason != "chart_needs_group_by" {
+			t.Errorf("reason = %q, want chart_needs_group_by", reason)
+		}
 	})
 
 	t.Run("duplicate widget ids", func(t *testing.T) {
@@ -179,6 +195,9 @@ func TestDashboardPutValidates(t *testing.T) {
 		rec := dashPut(t, s, cookie, dash, body)
 		if rec.Code != 400 {
 			t.Fatalf("duplicate ids: status %d, want 400", rec.Code)
+		}
+		if reason := dashErrReason(t, rec); reason != "widget_ids_duplicate" {
+			t.Errorf("reason = %q, want widget_ids_duplicate", reason)
 		}
 	})
 

@@ -60,21 +60,45 @@ type dashboardConfig struct {
 	UpdatedAt     string            `json:"updatedAt"`
 }
 
+// dashIssue is one rule a dashboard config breaks. Code is the stable machine
+// code the browser turns into its own language; Message is the English
+// sentence for curl and MCP agents; Params holds the values the sentence
+// needs, such as {"max": 48}.
+type dashIssue struct {
+	Code    string
+	Message string
+	Params  map[string]any
+}
+
+func (i *dashIssue) Error() string { return i.Message }
+
 // validateWidget checks one widget's SHAPE (no database access) and fills
-// defaults (W, H, Aggregate "count", Limit). Returns a human-readable English
-// error or "".
-func validateWidget(w *dashboardWidget) string {
+// defaults (W, H, Aggregate "count", Limit). Returns nil when the widget is
+// fine. Rules:
+//   - id safe & non-empty, type known, title <= 200 runes, text <= 10000 runes
+//   - W 0 → 4, H 0 → 2; then 1 <= W <= 12, 1 <= H <= 12
+//   - text: Source must be "" and Query is ignored (set to nil)
+//   - every other type: Source non-empty; Query nil → &widgetQuery{}
+//   - aggregate in count|sum|avg|min|max ("" → count); non-count needs Property
+//   - Property / GroupBy / Columns / every filter Property: safePropID
+//   - bar|line|pie: GroupBy required; metric/table: GroupBy must be ""
+//   - Bucket in ""|day|month|year
+//   - len(Filters) <= 20, len(FilterGroups) <= 10, each group <= 20
+//   - Limit: 0 → default for the kind; then clamp to max (groups 50, table 50)
+//   - table: len(Columns) <= 12; Sort "" or "<safe prop>:asc|desc"
+//   - groups: Sort "" or one of value_desc|value_asc|key_asc|key_desc
+func validateWidget(w *dashboardWidget) *dashIssue {
 	if w.ID == "" || !safePropID(w.ID) {
-		return "widget id must be 1-64 letters, digits, _ or -"
+		return &dashIssue{Code: "widget_id_invalid", Message: "widget id must be 1-64 letters, digits, _ or -"}
 	}
 	if !widgetTypes[w.Type] {
-		return "unknown widget type"
+		return &dashIssue{Code: "widget_type_unknown", Message: "unknown widget type"}
 	}
 	if utf8.RuneCountInString(w.Title) > maxWidgetTitle {
-		return "widget title is too long"
+		return &dashIssue{Code: "widget_title_too_long", Message: "widget title is too long", Params: map[string]any{"max": maxWidgetTitle}}
 	}
 	if utf8.RuneCountInString(w.Text) > maxWidgetText {
-		return "widget text is too long"
+		return &dashIssue{Code: "widget_text_too_long", Message: "widget text is too long", Params: map[string]any{"max": maxWidgetText}}
 	}
 	if w.W == 0 {
 		w.W = 4
@@ -83,18 +107,18 @@ func validateWidget(w *dashboardWidget) string {
 		w.H = 2
 	}
 	if w.W < 1 || w.W > maxGridColumns {
-		return "widget width must be between 1 and 12"
+		return &dashIssue{Code: "widget_size_invalid", Message: "widget width must be between 1 and 12", Params: map[string]any{"max": maxGridColumns}}
 	}
 	if w.H < 1 || w.H > maxWidgetHeight {
-		return "widget height must be between 1 and 12"
+		return &dashIssue{Code: "widget_size_invalid", Message: "widget height must be between 1 and 12", Params: map[string]any{"max": maxWidgetHeight}}
 	}
 	if w.Type == "text" {
 		w.Source = ""
 		w.Query = nil
-		return ""
+		return nil
 	}
 	if w.Source == "" {
-		return "widget needs a source collection"
+		return &dashIssue{Code: "widget_needs_source", Message: "widget needs a source collection"}
 	}
 	if w.Query == nil {
 		w.Query = &widgetQuery{}
@@ -107,59 +131,59 @@ func validateWidget(w *dashboardWidget) string {
 	case "count":
 	case "sum", "avg", "min", "max":
 		if q.Property == "" {
-			return "this aggregate needs a number property"
+			return &dashIssue{Code: "aggregate_needs_property", Message: "this aggregate needs a number property"}
 		}
 	default:
-		return "unknown aggregate"
+		return &dashIssue{Code: "aggregate_unknown", Message: "unknown aggregate"}
 	}
 	if q.Property != "" && !safePropID(q.Property) {
-		return "invalid property id"
+		return &dashIssue{Code: "property_id_invalid", Message: "invalid property id"}
 	}
 	switch w.Type {
 	case "bar", "line", "pie":
 		if q.GroupBy == "" {
-			return "this chart needs a property to group by"
+			return &dashIssue{Code: "chart_needs_group_by", Message: "this chart needs a property to group by"}
 		}
 	default:
 		if q.GroupBy != "" {
-			return "only charts can group by a property"
+			return &dashIssue{Code: "group_by_charts_only", Message: "only charts can group by a property"}
 		}
 	}
 	if q.GroupBy != "" && !safePropID(q.GroupBy) {
-		return "invalid groupBy property id"
+		return &dashIssue{Code: "property_id_invalid", Message: "invalid groupBy property id"}
 	}
 	switch q.Bucket {
 	case "", "day", "month", "year":
 	default:
-		return "unknown date bucket"
+		return &dashIssue{Code: "bucket_unknown", Message: "unknown date bucket"}
 	}
 	if len(q.Filters) > maxWidgetFilters {
-		return "too many filters"
+		return &dashIssue{Code: "too_many_filters", Message: "too many filters", Params: map[string]any{"max": maxWidgetFilters}}
 	}
 	if len(q.FilterGroups) > maxWidgetFilterGroups {
-		return "too many filter groups"
+		return &dashIssue{Code: "too_many_filter_groups", Message: "too many filter groups", Params: map[string]any{"max": maxWidgetFilterGroups}}
 	}
 	for _, f := range q.Filters {
 		if !safePropID(f.Property) {
-			return "invalid filter property id"
+			return &dashIssue{Code: "property_id_invalid", Message: "invalid filter property id"}
 		}
 	}
 	for _, g := range q.FilterGroups {
 		if len(g) > maxWidgetGroupConds {
-			return "too many conditions in a filter group"
+			return &dashIssue{Code: "too_many_group_conditions", Message: "too many conditions in a filter group", Params: map[string]any{"max": maxWidgetGroupConds}}
 		}
 		for _, f := range g {
 			if !safePropID(f.Property) {
-				return "invalid filter property id"
+				return &dashIssue{Code: "property_id_invalid", Message: "invalid filter property id"}
 			}
 		}
 	}
 	if len(q.Columns) > maxTableColumns {
-		return "too many table columns"
+		return &dashIssue{Code: "too_many_columns", Message: "too many table columns", Params: map[string]any{"max": maxTableColumns}}
 	}
 	for _, c := range q.Columns {
 		if !safePropID(c) {
-			return "invalid column property id"
+			return &dashIssue{Code: "property_id_invalid", Message: "invalid column property id"}
 		}
 	}
 	switch w.Type {
@@ -167,19 +191,22 @@ func validateWidget(w *dashboardWidget) string {
 		switch q.Sort {
 		case "", "value_desc", "value_asc", "key_asc", "key_desc":
 		default:
-			return "unknown sort for a chart"
+			return &dashIssue{Code: "sort_invalid", Message: "unknown sort for a chart"}
 		}
 		q.Limit = clampLimit(q.Limit, defaultGroupLimit, maxGroupLimit)
 	case "table":
 		if q.Sort != "" {
 			i := strings.LastIndexByte(q.Sort, ':')
-			if i < 0 || !safePropID(q.Sort[:i]) || (q.Sort[i+1:] != "asc" && q.Sort[i+1:] != "desc") {
-				return "table sort must be property:asc or property:desc"
+			if i < 0 || (q.Sort[i+1:] != "asc" && q.Sort[i+1:] != "desc") {
+				return &dashIssue{Code: "sort_invalid", Message: "table sort must be property:asc or property:desc"}
+			}
+			if !safePropID(q.Sort[:i]) {
+				return &dashIssue{Code: "property_id_invalid", Message: "invalid property id"}
 			}
 		}
 		q.Limit = clampLimit(q.Limit, defaultTableLimit, maxTableLimit)
 	}
-	return ""
+	return nil
 }
 
 // clampLimit applies the default for 0 (or a negative value) and the maximum.
@@ -195,41 +222,41 @@ func clampLimit(n, def, max int) int {
 
 // validateDashboard: len(widgets) <= 48, ids unique, each validateWidget;
 // layout/variables: empty → "{}", must be a JSON object otherwise.
-func validateDashboard(cfg *dashboardConfig) string {
+func validateDashboard(cfg *dashboardConfig) *dashIssue {
 	if len(cfg.Widgets) > maxDashboardWidgets {
-		return "a dashboard can have at most 48 widgets"
+		return &dashIssue{Code: "too_many_widgets", Message: "a dashboard can have at most 48 widgets", Params: map[string]any{"max": maxDashboardWidgets}}
 	}
 	seen := make(map[string]bool, len(cfg.Widgets))
 	for i := range cfg.Widgets {
 		w := &cfg.Widgets[i]
-		if msg := validateWidget(w); msg != "" {
-			return msg
+		if iss := validateWidget(w); iss != nil {
+			return iss
 		}
 		if seen[w.ID] {
-			return "widget ids must be unique"
+			return &dashIssue{Code: "widget_ids_duplicate", Message: "widget ids must be unique"}
 		}
 		seen[w.ID] = true
 	}
-	var msg string
-	if cfg.Layout, msg = objectOrEmpty(cfg.Layout, "layout"); msg != "" {
-		return msg
+	var iss *dashIssue
+	if cfg.Layout, iss = objectOrEmpty(cfg.Layout, "layout"); iss != nil {
+		return iss
 	}
-	if cfg.Variables, msg = objectOrEmpty(cfg.Variables, "variables"); msg != "" {
-		return msg
+	if cfg.Variables, iss = objectOrEmpty(cfg.Variables, "variables"); iss != nil {
+		return iss
 	}
-	return ""
+	return nil
 }
 
 // objectOrEmpty returns raw as a JSON object, "{}" when it is absent or null.
-func objectOrEmpty(raw json.RawMessage, name string) (json.RawMessage, string) {
+func objectOrEmpty(raw json.RawMessage, name string) (json.RawMessage, *dashIssue) {
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		return json.RawMessage("{}"), ""
+		return json.RawMessage("{}"), nil
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
-		return raw, name + " must be a JSON object"
+		return raw, &dashIssue{Code: "config_not_object", Message: name + " must be a JSON object", Params: map[string]any{"field": name}}
 	}
-	return raw, ""
+	return raw, nil
 }
 
 // dashboardSources returns the distinct non-empty Source ids.

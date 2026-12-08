@@ -12,17 +12,23 @@ decision visible without turning the editor into an admin console.
 
 | Role | Token | Light | Dark | Usage |
 |------|------|------|------|------|
-| Surface / primary | `--bg` | `#ffffff` | `#191919` | App and document background |
-| Surface / secondary | `--sidebar-bg` | `#f7f6f3` | `#202020` | Sidebars and diff context |
-| Surface / elevated | `--card` | `#ffffff` | `#242424` | Dialogs and proposal panels |
-| Text / primary | `--fg` | `#37352f` | `#d4d4d4` | Document and headings |
-| Text / secondary | `--muted` | `#787774` | `#8f8f8f` | Metadata and hints |
-| Border / default | `--border` | `#e9e7e4` | `#2f2f2f` | Dividers and controls |
-| Accent / primary | `--accent` | `#2f7d4f` | `#4fa872` | Primary action and pending emphasis |
-| Accent / soft | `--accent-soft` | `rgba(47,125,79,.12)` | `rgba(79,168,114,.16)` | Active and pending surfaces |
-| Status / success | `--accent` | `#2f7d4f` | `#4fa872` | Published state |
-| Status / warning | `--glow-orange` | `#f97316` | `#f97316` | Pending state and stale warning |
-| Status / error | `--danger` | `#c4554d` | `#e06c62` | Rejection and destructive action |
+| Surface / primary | `--bg` | `#fbfaf7` | `#0b0b0e` | App and document background |
+| Surface / secondary | `--sidebar-bg` | `#f2f1ea` | `#07070a` | Sidebars and diff context |
+| Surface / elevated | `--card` | `#ffffff` | `#111116` | Cards, dialogs, panels, dashboard widgets |
+| Text / primary | `--fg` | `#1c1a15` | `#d9d9db` | Document and headings |
+| Text / secondary | `--muted` | `#7e7d78` | `#808083` | Metadata, hints, empty values in charts |
+| Border / default | `--border` | `rgba(28,26,21,.11)` | `rgba(255,255,255,.08)` | Dividers and card edges |
+| Border / strong | `--border-strong` | `rgba(28,26,21,.2)` | `rgba(255,255,255,.15)` | Inputs, dashed add tiles |
+| Hover | `--hover` | `rgba(28,26,21,.045)` | `rgba(255,255,255,.045)` | Hover and quiet fills |
+| Accent / primary | `--accent` | `#b3123f` | `#ff5c80` | Primary action, selection, pending emphasis |
+| Accent / soft | `--accent-soft` | `rgba(179,18,63,.085)` | `rgba(255,92,128,.13)` | Active and pending surfaces |
+| Status / warning | `--glow-orange` (RGB triplet `249, 115, 22`) | `#f97316` | `#f97316` | Pending state and stale warning |
+| Status / error | `--danger` | `#c2410c` | `#ff7a59` | Rejection and destructive action |
+| Chart / categorical | `--chart-1` … `--chart-8` | `#b3123f #0e7c78 #b26b00 #4b56c8 #2e8150 #94358f #2f6fb0 #7a5640` | `#ff5c80 #36bdb6 #e9a23b #8f97ff #55c286 #d47ad6 #62a8ea #c79a7c` | Dashboard series; each at least 4:1 on `--card` |
+
+Values are the ones in `web/src/theme.css` (the chart colours in
+`web/src/dashboard/dashboard.css`); this table follows them, not the other way
+round. An earlier version of this table still described the old green accent.
 
 Accent is reserved for actions and state. The review UI uses the existing
 border-and-shadow dialog treatment and soft status surfaces rather than adding
@@ -90,34 +96,49 @@ review switches from a two-column comparison to a single readable column.
   (`page-head--db`): icon, title, the toolbar and the grid share one left edge
   at 48px (16px under 640px). The toolbar sits directly under the title row,
   8px above the grid — no floating button in a far corner.
-- **Grid:** rows, not free placement. Widgets flow in order; a row takes
-  widgets until their widths (1–12 columns) pass 12, then every widget in the
-  row grows to fill the full width and takes the row's tallest height. There
-  are no holes by construction. Row unit 72px, gap 12px. Under 720px every
-  widget is one full-width column at its own height; metrics stay compact.
+- **Grid:** free placement on 12 columns. Each widget has a column (`x`), a
+  row (`y`) and a size (`w` × `h`, 1–12 each). Widgets may sit side by side
+  with a gap, never on top of each other. After every change the layout
+  compacts upward, so no widget floats above free space. A widget added over
+  MCP without a position takes the first free spot at the bottom. Row unit
+  72px, gap 12px. A dashboard saved before positions existed is converted once
+  from the old row order, so it looks the same, and is saved with positions on
+  its first edit. Under 720px every widget is one full-width column in reading
+  order (row, then column) at its own height; metrics stay compact.
 - **Cards:** `--card` background, 1px `--border`, radius 8px, padding 16px.
   Head: title 13px/600 `--fg`, truncated, with a muted 12px caption below when
   the widget has one. Body fills the rest.
 - **Metric:** the value in 32–40px tabular figures, `--fg`; under it one muted
-  12px line that says what is counted ("Status is not Done") or "of N" when a
-  filter narrows the total. Content sits at the top-left, not centred in
-  empty space.
+  12px line that says what is counted: for a count, "of N · P%" (the share of
+  all rows), then the filter ("of 42 · 40% · Status is not Done"). A thin ratio
+  bar under the value shows the same share. A metric one row high (h = 1) puts
+  its title and value on one line, with no bar. Content sits at the top-left,
+  not centred in empty space.
 - **Charts:** bar charts turn horizontal when there are more than six bars or
   a label would not fit its slot, so labels are never cut mid-word; empty
   values can be hidden per widget, and a single "No value" bucket never
-  dominates silently. Axis ticks are whole numbers for counts. Gridlines
-  `--border`, labels 11–12px `--muted`.
+  dominates silently. Series colours are `--chart-1` to `--chart-8`, set per
+  theme (light and dark) around the accent, each at least 4:1 on the card; an
+  empty value is drawn in `--muted`, never in a series colour. A new chart
+  starts with empty values hidden; a chart created through the API keeps them
+  shown unless `hideEmpty` is set. Axis ticks are whole numbers for counts.
+  Gridlines `--border`, labels 11–12px `--muted`.
 - **Table:** compact rows (32px), the title column takes up to 40%, every
   cell truncates with the full text in a tooltip, the whole row opens the
   page (hover `--hover`, keyboard Enter).
 - **Edit mode:** entered with Edit; the toolbar reads "Editing" with Done as
   the primary action. The canvas shows a faint dot grid. A widget shows a
-  single ⋯ menu on hover (Edit, Duplicate, Delete); its head is the drag
-  handle (drop before/after another widget); a corner handle resizes in
-  whole columns and row units with a live outline. Clicking a widget opens
-  the panel. The last grid cell is a dashed "Add widget" tile. Keyboard: a
-  focused widget moves with Alt+←/→ and resizes with Shift+←/→/↑/↓; Enter
-  opens the panel; Delete asks before removing.
+  single ⋯ menu on hover (Edit, Duplicate, Delete). Its head is the drag
+  handle: the widget floats under the pointer, a dashed placeholder of its
+  size shows where it will land, and the other widgets make way live; near
+  the top or bottom edge the page scrolls with it. A
+  corner handle resizes in whole columns and rows, with a "w × h" badge
+  showing the stored size. Clicking a widget opens the panel. The last grid
+  cell is a dashed "Add widget" tile. Keyboard: a focused widget moves one
+  cell with Alt+arrows and resizes one cell with Alt+Shift+arrows; Enter
+  opens the panel; Delete or Backspace asks before removing. An aria-live
+  line announces the new column and row after a move, or the new size after a
+  resize. Drag and resize are off under 720px.
 - **Configuration panel:** a 400px panel on the right (full screen under
   640px), not a modal, so the widget being edited stays visible, outlined in
   accent, and redraws from real data as settings change (debounced 350ms).
@@ -132,7 +153,10 @@ review switches from a two-column comparison to a single readable column.
   Cancel restores the widget as it was, Done keeps it; Esc is Cancel.
 - **Pickers:** a button showing the current choice with its type icon; it
   opens a popover with a search field and a list (icon, name, keyboard
-  up/down/Enter, Esc). Number inputs are text inputs with numeric input mode
+  up/down/Enter, Esc). Pickers search by default. They are also the controls
+  of the collection filter popover (property, value, sort, group) in
+  collection views and in this panel; a short fixed list, such as the filter
+  condition, turns search off. Number inputs are text inputs with numeric input mode
   so a scroll wheel never changes them.
 - **Empty state:** a short sentence plus up to four one-click suggestions built
   from the workspace's collections ("Count Tasks", "Tasks by Status").

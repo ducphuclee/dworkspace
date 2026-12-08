@@ -50,9 +50,11 @@ Widgets show a few states in words rather than in pictures:
   shows **—**.
 - A metric that is not a count adds a caption with the number of rows it was
   computed from, for example *3 rows*.
-- A count with a filter adds *of N*, the number of rows in the collection without
-  that filter, and the filter itself in words, for example *of 42 · Status is not
-  Done*.
+- A count adds *of N*, the number of rows in the collection without any filter,
+  and the share of those rows that match, for example *of 42 · 40%*. With a
+  filter, the filter follows in words, for example *of 42 · 40% · Status is not
+  Done*. A thin bar under the number shows the same share.
+- A metric one grid row high shows its title and value on one line, with no bar.
 
 ## Asking a collection
 
@@ -111,7 +113,9 @@ flat filters: each one is a property, a condition and a value, and every flat
 filter must match. The conditions the editor offers are *is*, *is not*,
 *contains*, *greater than*, *less than*, *is empty* and *is not empty*. A select
 property offers its options as the value, and a checkbox offers *Checked* or
-*Unchecked*.
+*Unchecked*. This is the same filter control a [collection view](views.md#filters)
+uses, so its property and value pickers search as you type. The short list of
+conditions does not.
 
 Through the API a widget can also have **filter groups**. A row matches when it
 satisfies every condition in at least one group. Date conditions that name a
@@ -162,10 +166,14 @@ put it there.
 
 ## Layout
 
-The grid has **12 columns** and rows of **72 px**, with 12 px gaps. Widgets flow
-in the order they are listed. A row takes widgets until their widths pass 12.
-Then every widget in that row grows to fill the full width, and the row takes
-the height of its tallest widget. Rows never leave holes.
+The grid has **12 columns** and rows of **72 px**, with 12 px gaps. Each widget
+sits where you put it: a column, a row, and a size in columns and rows. Widgets
+may sit side by side with a gap between them, but never on top of each other.
+After every change the widgets settle upward, so no widget floats above free
+space. A widget added through MCP without a position goes to the first free
+spot at the bottom. A dashboard saved before positions existed keeps its look:
+its widgets are placed once, in their old order, and saved with positions the
+first time you edit it.
 
 ### Editing the dashboard
 
@@ -176,10 +184,14 @@ faint dot grid.
 
 In edit mode, on each widget:
 
-- **Move:** drag it by its title. A line shows where it will land, before or after
-  another widget. Drop it to move it.
-- **Resize:** drag its bottom-right corner. The size shows as *columns × rows*
-  while you drag, in whole columns and rows, from 1 to 12 each.
+- **Move:** drag it by its title. The widget floats under the pointer, a dashed
+  outline the size of the widget shows where it will land, and the other widgets
+  make way as you go. Drop it to place it.
+  Near the top or bottom edge of the window the page scrolls, so a widget can
+  be moved to a place that is not on screen yet.
+- **Resize:** drag its bottom-right corner. A badge shows the size as
+  *columns × rows* while you drag, in whole columns and rows, from 1 to 12 each.
+  It shows the size the widget is stored with.
 - **Options:** the **⋯** button on the widget, shown on hover, offers **Edit**,
   **Duplicate** and **Delete**. Duplicate copies the widget, its title getting
   *(copy)* after it. Delete asks *Delete this widget?* first.
@@ -192,17 +204,20 @@ A widget can also be used from the keyboard. Tab to a widget, then:
 
 | Key | Does |
 | --- | --- |
-| Alt + ← / → | moves the widget one place earlier or later |
-| Shift + ← / → / ↑ / ↓ | makes it narrower, wider, shorter or taller by one |
+| Alt + ← / → / ↑ / ↓ | moves the widget one cell in that direction |
+| Alt + Shift + ← / → / ↑ / ↓ | makes it narrower, wider, shorter or taller by one |
 | Enter | opens its panel |
 | Delete or Backspace | asks *Delete this widget?*, then removes it |
+
+A screen reader announces the new column and row after a move, or the new size
+after a resize.
 
 Changes save about 0.6 seconds after the last one. **Done** saves anything still
 pending, then reloads the dashboard as the server kept it.
 
-Below 720 px the grid has one column, and every widget takes the full width at
-its own height. Dragging and resizing are off there, and the **Edit** button
-still opens the panel for each widget.
+Below 720 px the grid has one column. Widgets are listed in reading order (row,
+then column), each at the full width and its own height. Dragging and resizing
+are off there, and the **Edit** button still opens the panel for each widget.
 
 ### The widget panel
 
@@ -324,6 +339,14 @@ A dashboard the viewer cannot read, or a page that is not a dashboard, answers
 message when a widget breaks a rule above. It answers `400` with the code
 `dashboard_source` when a new source is not readable by the saver. Each save
 is written to the audit log under the action update_dashboard.
+
+A widget may carry an optional position: `x` and `y`, integers. Send both or
+neither. `x` is the column it starts at, from 0 to 12 minus the widget's `w`;
+`y` is the row, from 0 to 1000. A widget without them is placed automatically,
+and the layout is always compacted upward, so no widget floats above free space.
+One without the other answers `dashboard_invalid` with the reason
+`position_incomplete`; a value out of range answers `position_out_of_bounds`,
+with `max` in the answer (`12 - w` for `x`, `1000` for `y`).
 
 A chart widget's query can set `hideEmpty` to leave the *No value* bucket out, as
 described under [Group by](#group-by). A table's `sort` is `"<property id>:asc"`

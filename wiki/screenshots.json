@@ -80,7 +80,7 @@
       ],
       "takenAt": {
         "web/src/components/Sidebar.tsx": "75f1e508b689",
-        "web/src/components/Editor.tsx": "f796c0873812",
+        "web/src/components/Editor.tsx": "d445ab208ba3",
         "web/src/App.tsx": "8cbb0d69073d",
         "web/src/theme.css": "6a5de72d7e2c"
       }
@@ -141,7 +141,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/Editor.tsx": "f796c0873812",
+        "web/src/components/Editor.tsx": "d445ab208ba3",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -209,8 +209,8 @@
         }
       ],
       "takenAt": {
-        "web/src/blocks.tsx": "8a1977ec47de",
-        "web/src/components/Editor.tsx": "f796c0873812",
+        "web/src/blocks.tsx": "f1ca8d4d2233",
+        "web/src/components/Editor.tsx": "d445ab208ba3",
         "web/src/styles.css": "249e4bf0ca6b",
         "web/src/theme.css": "6a5de72d7e2c"
       }
@@ -291,7 +291,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/Editor.tsx": "f796c0873812",
+        "web/src/components/Editor.tsx": "d445ab208ba3",
         "web/src/components/CommentsPanel.tsx": "9663413003a2",
         "web/src/components/InlineComments.tsx": "0238b90dd0fd",
         "web/src/theme.css": "6a5de72d7e2c"
@@ -391,7 +391,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/CollectionView.tsx": "3a5467481070",
+        "web/src/components/CollectionView.tsx": "e4ba5fd7de72",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -425,7 +425,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/CollectionView.tsx": "3a5467481070",
+        "web/src/components/CollectionView.tsx": "e4ba5fd7de72",
         "web/src/cardLayout.ts": "eb7f92584275",
         "web/src/theme.css": "6a5de72d7e2c"
       }
@@ -459,7 +459,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/CollectionView.tsx": "3a5467481070",
+        "web/src/components/CollectionView.tsx": "e4ba5fd7de72",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -491,9 +491,9 @@
         }
       ],
       "takenAt": {
-        "web/src/dashboard/DashboardPage.tsx": "72493e60a0ef",
-        "web/src/dashboard/dashboard.css": "12e8aca95659",
-        "web/src/dashboard/widgets/ChartWidget.tsx": "94a888a8c571",
+        "web/src/dashboard/DashboardPage.tsx": "79267cc85241",
+        "web/src/dashboard/dashboard.css": "a7737912ec93",
+        "web/src/dashboard/widgets/ChartWidget.tsx": "f0cada15407a",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -588,7 +588,7 @@
       ],
       "takenAt": {
         "server/public.go": "24552c8f8a79",
-        "web/src/components/Editor.tsx": "f796c0873812",
+        "web/src/components/Editor.tsx": "d445ab208ba3",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -717,7 +717,7 @@
       ],
       "takenAt": {
         "web/src/components/AgentConnect.tsx": "ab8005554d6f",
-        "server/mcp.go": "b080d72d822a",
+        "server/mcp.go": "522c370ac04e",
         "web/src/theme.css": "6a5de72d7e2c"
       },
       "element": ".dialog"

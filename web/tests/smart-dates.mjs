@@ -59,8 +59,12 @@ await withFixture(async ({ page, context, api, base, workspace, path, read }) =>
 
   // The UI: add "Due", ask for what is after, answer with a preset.
   await page.locator('.fs-controls button', { hasText: 'Filter' }).click();
-  await page.locator('.fs-add').selectOption({ label: 'Due' });
-  await page.locator('.fs-op').selectOption({ label: 'after' });
+  // The property and the condition are searchable pickers, not selects.
+  await page.locator('.fs-add .dpick-btn').click();
+  await page.locator('.dpick-pop .dpick-search').fill('Due');
+  await page.locator('.dpick-pop').getByRole('option', { name: 'Due', exact: true }).click();
+  await page.locator('.fs-op .dpick-btn').click();
+  await page.locator('.dpick-pop').getByRole('option', { name: 'after', exact: true }).click();
   await page.getByRole('button', { name: 'Relative', exact: true }).click();
   await page.locator('.fs-date .prop-select').selectOption({ label: 'A month ago' });
   await eventually(async () => (await page.locator('.fs-hint', { hasText: 'Resolves to' }).count()) === 1);

@@ -76,7 +76,7 @@ import {
   ArrowRight, History} from 'lucide-react';
 
 // Small type glyph shown next to each property (Notion-style visibility panel).
-function propTypeIcon(t: PropDef['type']) {
+export function propTypeIcon(t: PropDef['type']) {
   const s = 14;
   switch (t) {
     case 'select':
@@ -172,6 +172,10 @@ function applyView(rows: Row[], view: ViewDef, schema: PropDef[], currentUser: A
     out = [...out].sort((a, b) => {
       const av = a.props[sort.property];
       const bv = b.props[sort.property];
+      // Empty values sort last in both directions, as the server does.
+      const ea = av === undefined || av === null || av === '' || (Array.isArray(av) && av.length === 0);
+      const eb = bv === undefined || bv === null || bv === '' || (Array.isArray(bv) && bv.length === 0);
+      if (ea || eb) return ea === eb ? 0 : ea ? 1 : -1;
       const as = Array.isArray(av) ? av.join(',') : String(av ?? '');
       const bs = Array.isArray(bv) ? bv.join(',') : String(bv ?? '');
       const cmp = typeof av === 'number' && typeof bv === 'number' ? av - bv : compare(as, bs);
@@ -1486,15 +1490,19 @@ function PersonFilterValue({ filter, onChange }: { filter: Filter; onChange: (pa
   );
 }
 
-function FilterSortControls({
+export function FilterSortControls({
   schema,
   view,
   onChange,
+  modes,
 }: {
   schema: PropDef[];
   view: ViewDef;
   onChange: (patch: Partial<ViewDef>) => void;
+  /** Which buttons to show; default all (group still only on boards). */
+  modes?: ('filter' | 'sort' | 'group')[];
 }) {
+  const shows = (m: 'filter' | 'sort' | 'group') => !modes || modes.includes(m);
   const [open, setOpen] = useState<'filter' | 'sort' | 'group' | null>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   // Titles for every relation in this schema, so a filter on one can offer
@@ -1612,23 +1620,27 @@ function FilterSortControls({
 
   return (
     <div className="fs-controls" ref={controlsRef}>
-      <button
-        className={'btn-sm' + (filters.length ? ' active' : '')}
-        onClick={() => setOpen(open === 'filter' ? null : 'filter')}
-      >
-        <FilterIcon size={14} /> {t('Filter')}{filters.length ? ` (${filters.length})` : ''}
-      </button>
-      <button
-        className={'btn-sm' + (sort ? ' active' : '')}
-        onClick={() => setOpen(open === 'sort' ? null : 'sort')}
-      >
-        <ArrowUpDown size={14} /> {t('Sort')}
-      </button>
+      {shows('filter') && (
+        <button
+          className={'btn-sm' + (filters.length ? ' active' : '')}
+          onClick={() => setOpen(open === 'filter' ? null : 'filter')}
+        >
+          <FilterIcon size={14} /> {t('Filter')}{filters.length ? ` (${filters.length})` : ''}
+        </button>
+      )}
+      {shows('sort') && (
+        <button
+          className={'btn-sm' + (sort ? ' active' : '')}
+          onClick={() => setOpen(open === 'sort' ? null : 'sort')}
+        >
+          <ArrowUpDown size={14} /> {t('Sort')}
+        </button>
+      )}
       {/* Only a board has columns to group into. The setting existed before
           this button did — it just took whatever select property came first,
           which is why nobody could put their tasks into one column per
           project. */}
-      {view.type === 'board' && (
+      {view.type === 'board' && shows('group') && (
         <button
           className={'btn-sm' + (view.groupBy ? ' active' : '')}
           onClick={() => setOpen(open === 'group' ? null : 'group')}

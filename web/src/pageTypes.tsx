@@ -9,6 +9,7 @@ export interface PageTypeSpec {
   icon: (size: number) => React.ReactNode; // fallback icon when the page has none
   label: () => string;
   commentable: boolean;
+  wide: boolean; // the wide page frame (collections and dashboards)
 }
 
 export const PAGE_TYPES: Record<PageType, PageTypeSpec> = {
@@ -16,16 +17,19 @@ export const PAGE_TYPES: Record<PageType, PageTypeSpec> = {
     icon: (size) => <FileText size={size} />,
     label: () => t('Page'),
     commentable: true,
+    wide: false,
   },
   collection: {
     icon: (size) => <Table2 size={size} />,
     label: () => t('Collection'),
     commentable: false,
+    wide: true,
   },
   dashboard: {
     icon: (size) => <LayoutDashboard size={size} />,
     label: () => t('Dashboard'),
     commentable: false,
+    wide: true,
   },
 };
 

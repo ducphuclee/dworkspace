@@ -4,7 +4,16 @@ import type { DashboardWidget, PropDef, WidgetResult } from '../../types';
 import { t } from '../../i18n';
 import { formatNumber } from '../../format';
 import { WIDGETS } from '../widgetRegistry';
-import { arcPath, axisTicks, toPoints } from '../chartData';
+import {
+  HBAR_ROW_MIN,
+  PALETTE,
+  arcPath,
+  axisTicks,
+  barRowHeight,
+  preferHorizontal,
+  thinLabels,
+  toPoints,
+} from '../chartData';
 import type { ChartPoint } from '../chartData';
 
 // Used until the body has been measured, and whenever it measures empty.
@@ -15,6 +24,12 @@ const TOP = 8;
 const RIGHT = 8;
 const BOTTOM = 22;
 const TICK_CHARS = 7; // rough width of one axis label character at 11px
+// Horizontal bars: the share of the width the label column may take. Row height
+// adapts to the box (see barRowHeight); the bar is a fixed share of its row.
+const LABEL_SHARE = 0.4;
+const BAR_SHARE = 0.62;
+// Width of the pie box below which the legend moves under the donut.
+const PIE_STACK_W = 380;
 
 /** Measure the chart box so the viewBox has the same aspect ratio as the
  *  real box: the drawing then scales without distortion. */
@@ -69,6 +84,15 @@ function frame(values: number[], w: number, h: number): Frame {
   return { max, left, plotW: Math.max(10, w - left - RIGHT), plotH, ticks };
 }
 
+/** Bar layout: horizontal when preferHorizontal says so. A horizontal chart
+ *  keeps the first rows that fit at the minimum row height; the rest are cut. */
+function barLayout(points: ChartPoint[], w: number, h: number): { horizontal: boolean; shown: ChartPoint[] } {
+  const f = frame(points.map((p) => p.value), w, h);
+  if (!preferHorizontal(points.map((p) => p.label), f.plotW)) return { horizontal: false, shown: points };
+  const fit = Math.max(1, Math.floor((h - TOP - BOTTOM) / HBAR_ROW_MIN));
+  return { horizontal: true, shown: points.slice(0, fit) };
+}
+
 function Axes({ f, w }: { f: Frame; w: number }) {
   return (
     <g>
@@ -95,7 +119,10 @@ function BarChart({ points, w, h, label }: { points: ChartPoint[]; w: number; h:
   const f = frame(points.map((p) => p.value), w, h);
   const slot = f.plotW / points.length;
   const barW = Math.min(64, slot * 0.6);
-  const maxChars = Math.max(3, Math.floor(slot / TICK_CHARS));
+  const showLabel = thinLabels(points.map((p) => p.label), f.plotW);
+  // A thinned label owns the slots of the ones it skips, so it may be longer.
+  const shownCount = Math.max(1, showLabel.filter(Boolean).length);
+  const maxChars = Math.max(3, Math.floor((slot * points.length) / shownCount / TICK_CHARS));
   return (
     <svg className="dash-chart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={label}>
       <Axes f={f} w={w} />
@@ -107,9 +134,51 @@ function BarChart({ points, w, h, label }: { points: ChartPoint[]; w: number; h:
             <rect x={x + (slot - barW) / 2} y={TOP + f.plotH - bh} width={barW} height={bh} rx={2} style={{ fill: p.color }}>
               <title>{describe(p)}</title>
             </rect>
-            <text className="dash-chart-label" x={x + slot / 2} y={h - 6} textAnchor="middle">
+            {showLabel[i] && (
+              <text className="dash-chart-label" x={x + slot / 2} y={h - 6} textAnchor="middle">
+                <title>{describe(p)}</title>
+                {shorten(p.label, maxChars)}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/** Horizontal bars: labels in a left column, bars growing to the right with the
+ *  value at each bar's end, and a thin axis at zero. Rows start at the top and
+ *  are barRowHeight tall; each bar is BAR_SHARE of its row. */
+function HorizontalBars({ points, w, h, label }: { points: ChartPoint[]; w: number; h: number; label: string }) {
+  const max = Math.max(0, ...points.map((p) => p.value)) || 1;
+  const longest = Math.max(...points.map((p) => Array.from(p.label).length));
+  const labelW = Math.min(Math.floor(w * LABEL_SHARE), longest * TICK_CHARS + 8);
+  const labelChars = Math.max(3, Math.floor((labelW - 8) / TICK_CHARS));
+  const values = points.map((p) => formatNumber(p.value));
+  // Room at the end of the longest bar for its value text.
+  const valueW = Math.max(...values.map((s) => Array.from(s).length)) * TICK_CHARS + 6;
+  const x0 = labelW + 4; // the zero line
+  const barMax = Math.max(10, w - x0 - valueW - RIGHT);
+  const rowH = barRowHeight(h - TOP - BOTTOM, points.length);
+  const barH = rowH * BAR_SHARE;
+  return (
+    <svg className="dash-chart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={label}>
+      <line className="dash-chart-axis" x1={x0} x2={x0} y1={TOP} y2={TOP + points.length * rowH} />
+      {points.map((p, i) => {
+        const cy = TOP + i * rowH + rowH / 2;
+        const bw = (Math.max(0, p.value) / max) * barMax;
+        return (
+          <g key={i}>
+            <text className="dash-chart-label" x={labelW - 6} y={cy + 4} textAnchor="end">
               <title>{describe(p)}</title>
-              {shorten(p.label, maxChars)}
+              {shorten(p.label, labelChars)}
+            </text>
+            <rect x={x0 + 1} y={cy - barH / 2} width={bw} height={barH} rx={2} style={{ fill: p.color }}>
+              <title>{describe(p)}</title>
+            </rect>
+            <text className="dash-chart-value" x={x0 + 1 + bw + 4} y={cy + 4}>
+              {values[i]}
             </text>
           </g>
         );
@@ -121,26 +190,42 @@ function BarChart({ points, w, h, label }: { points: ChartPoint[]; w: number; h:
 function LineChart({ points, w, h, label }: { points: ChartPoint[]; w: number; h: number; label: string }) {
   const f = frame(points.map((p) => p.value), w, h);
   const slot = f.plotW / points.length;
-  const maxChars = Math.max(3, Math.floor(slot / TICK_CHARS));
+  const showLabel = thinLabels(points.map((p) => p.label), f.plotW);
+  // A thinned label owns the slots of the ones it skips, so it may be longer.
+  const shownCount = Math.max(1, showLabel.filter(Boolean).length);
+  const maxChars = Math.max(3, Math.floor((slot * points.length) / shownCount / TICK_CHARS));
+  // One colour for the line, its area and its dots.
+  const colour = PALETTE[0];
   const xy = points.map((p, i) => ({
     x: f.left + slot * i + slot / 2,
     y: TOP + f.plotH - (Math.max(0, p.value) / f.max) * f.plotH,
   }));
+  const line = xy.map((c) => `${c.x},${c.y}`).join(' ');
+  const base = TOP + f.plotH;
   return (
     <svg className="dash-chart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={label}>
       <Axes f={f} w={w} />
       {points.length > 1 && (
-        <polyline className="dash-chart-line" points={xy.map((c) => `${c.x},${c.y}`).join(' ')} />
+        <>
+          <polygon
+            className="dash-chart-area"
+            points={`${xy[0].x},${base} ${line} ${xy[xy.length - 1].x},${base}`}
+            style={{ fill: colour, fillOpacity: 0.08, stroke: 'none' }}
+          />
+          <polyline className="dash-chart-line" points={line} style={{ stroke: colour, fill: 'none' }} />
+        </>
       )}
       {points.map((p, i) => (
         <g key={i}>
-          <circle className="dash-chart-dot" cx={xy[i].x} cy={xy[i].y} r={3.5} style={{ fill: p.color }}>
+          <circle className="dash-chart-dot" cx={xy[i].x} cy={xy[i].y} r={3} style={{ fill: colour }}>
             <title>{describe(p)}</title>
           </circle>
-          <text className="dash-chart-label" x={f.left + slot * i + slot / 2} y={h - 6} textAnchor="middle">
-            <title>{describe(p)}</title>
-            {shorten(p.label, maxChars)}
-          </text>
+          {showLabel[i] && (
+            <text className="dash-chart-label" x={f.left + slot * i + slot / 2} y={h - 6} textAnchor="middle">
+              <title>{describe(p)}</title>
+              {shorten(p.label, maxChars)}
+            </text>
+          )}
         </g>
       ))}
     </svg>
@@ -148,11 +233,15 @@ function LineChart({ points, w, h, label }: { points: ChartPoint[]; w: number; h
 }
 
 function PieChart({ points, w, h, label }: { points: ChartPoint[]; w: number; h: number; label: string }) {
-  // The donut takes the left part of the box; the legend sits beside it.
-  const sw = Math.max(40, Math.round(w * 0.6));
+  // The donut takes the left part of the box and the legend sits beside it.
+  // In a narrow box the legend goes under the donut instead (the class lets
+  // the stylesheet stack them) and the donut takes the top 60% of the height.
+  const stack = w < PIE_STACK_W;
+  const sw = stack ? Math.max(40, Math.round(w)) : Math.max(40, Math.round(w * 0.6));
+  const sh = stack ? Math.max(40, Math.round(h * 0.6)) : h;
   const cx = sw / 2;
-  const cy = h / 2;
-  const r = Math.max(10, Math.min(sw, h) / 2 - 4);
+  const cy = sh / 2;
+  const r = Math.max(10, Math.min(sw, sh) / 2 - 4);
   const total = points.reduce((s, p) => s + Math.max(0, p.value), 0);
   let start = 0;
   const slices = points
@@ -164,8 +253,8 @@ function PieChart({ points, w, h, label }: { points: ChartPoint[]; w: number; h:
       return { p, d };
     });
   return (
-    <div className="dash-chart-pie">
-      <svg className="dash-chart" viewBox={`0 0 ${sw} ${h}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={label}>
+    <div className={'dash-chart-pie' + (stack ? ' dash-chart-pie--stack' : '')}>
+      <svg className="dash-chart" viewBox={`0 0 ${sw} ${sh}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={label}>
         {slices.map(({ p, d }, i) => (
           <path key={i} className="dash-chart-slice" d={d} style={{ fill: p.color }}>
             <title>{describe(p)}</title>
@@ -174,13 +263,17 @@ function PieChart({ points, w, h, label }: { points: ChartPoint[]; w: number; h:
         <circle className="dash-chart-hole" cx={cx} cy={cy} r={r * 0.58} />
       </svg>
       <ul className="dash-legend">
-        {points.map((p, i) => (
-          <li key={i}>
-            <span className="dash-legend-swatch" style={{ background: p.color }} />
-            <span className="dash-legend-label" title={p.label}>{p.label}</span>
-            <span className="dash-legend-value">{formatNumber(p.value)}</span>
-          </li>
-        ))}
+        {points.map((p, i) => {
+          const share = total > 0 ? Math.max(0, p.value) / total : 0;
+          const pct = formatNumber(share, { style: 'percent', maximumFractionDigits: 0 });
+          return (
+            <li key={i}>
+              <span className="dash-legend-swatch" style={{ background: p.color }} />
+              <span className="dash-legend-label" title={p.label}>{p.label}</span>
+              <span className="dash-legend-value">{`${formatNumber(p.value)} · ${pct}`}</span>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -201,6 +294,8 @@ export default function ChartWidget({
   const points = result ? toPoints(result.groups ?? [], prop, people) : [];
   const total = points.reduce((s, p) => s + Math.max(0, p.value), 0);
   const label = widget.title || WIDGETS[widget.type].label();
+  const bars = widget.type === 'bar' && points.length > 0 ? barLayout(points, size.w, size.h) : null;
+  const shown = bars ? bars.shown : points;
 
   let body: ReactNode;
   if (!result) {
@@ -211,17 +306,20 @@ export default function ChartWidget({
     body = <PieChart points={points} w={size.w} h={size.h} label={label} />;
   } else if (widget.type === 'line') {
     body = <LineChart points={points} w={size.w} h={size.h} label={label} />;
+  } else if (bars?.horizontal) {
+    body = <HorizontalBars points={shown} w={size.w} h={size.h} label={label} />;
   } else {
     body = <BarChart points={points} w={size.w} h={size.h} label={label} />;
   }
 
+  const cut = shown.length < points.length;
   return (
     <div className="dash-chart-root">
       <div className="dash-chart-box" ref={ref}>
         {body}
       </div>
-      {result?.truncated && points.length > 0 && (
-        <div className="dash-chart-note">{t('Showing the first {n}', { n: formatNumber(points.length) })}</div>
+      {(result?.truncated || cut) && shown.length > 0 && (
+        <div className="dash-chart-note">{t('Showing the first {n}', { n: formatNumber(shown.length) })}</div>
       )}
     </div>
   );

@@ -18,6 +18,8 @@ function runnable(w: DashboardWidget): boolean {
 }
 
 const ROWS_DEBOUNCE_MS = 500;
+// A widget being typed into changes its key on every keystroke; wait for a pause.
+const KEY_DEBOUNCE_MS = 350;
 const RECONCILE_MS = 60_000;
 
 /** Fetches the results of a dashboard's widgets and keeps them current.
@@ -43,11 +45,14 @@ export function useDashboardData(
   const seqRef = useRef(new Map<string, number>());
   const seqCounter = useRef(0);
   const aliveRef = useRef(true);
+  const keyTimerRef = useRef<number | undefined>(undefined);
+  const pendingKeysRef = useRef(new Set<string>());
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      window.clearTimeout(keyTimerRef.current);
     };
   }, []);
 
@@ -97,6 +102,9 @@ export function useDashboardData(
   // A new page starts from nothing: keys and sequence numbers of the old page
   // must not make the new page's widgets look already fetched.
   useEffect(() => {
+    window.clearTimeout(keyTimerRef.current);
+    keyTimerRef.current = undefined;
+    pendingKeysRef.current.clear();
     keysRef.current = new Map();
     seqRef.current = new Map();
     setResults({});
@@ -104,8 +112,10 @@ export function useDashboardData(
 
   // Refetch only the widgets whose query-relevant part changed. Removed widgets
   // drop their sequence number, so a response still in flight for them is
-  // ignored.
+  // ignored. The first load is fetched at once; later changes (typing in a
+  // filter, say) wait for a pause of KEY_DEBOUNCE_MS.
   useEffect(() => {
+    const firstLoad = keysRef.current.size === 0;
     const changed: string[] = [];
     const present = new Set<string>();
     for (const w of widgets) {
@@ -135,7 +145,19 @@ export function useDashboardData(
         return next;
       });
     }
-    fetchIDs(changed);
+    if (firstLoad) {
+      fetchIDs(changed);
+      return;
+    }
+    if (changed.length === 0) return;
+    for (const id of changed) pendingKeysRef.current.add(id);
+    window.clearTimeout(keyTimerRef.current);
+    keyTimerRef.current = window.setTimeout(() => {
+      keyTimerRef.current = undefined;
+      const list = [...pendingKeysRef.current];
+      pendingKeysRef.current.clear();
+      fetchIDs(list);
+    }, KEY_DEBOUNCE_MS);
   }, [widgets, fetchIDs]);
 
   // Collection rows changed: refetch the widgets that read that collection,

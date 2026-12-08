@@ -1,49 +1,102 @@
-/* Dashboard page. Colours come only from the app's theme variables, so light
-   and dark mode follow styles.css without any rule of its own. */
+/* Dashboard page (DESIGN.md → Components → Dashboard). Only theme variables:
+   light and dark come from theme.css, nothing here picks a colour of its own
+   except through them. */
 
+/* ---------- Frame ---------- */
+
+/* The page head of a dashboard is the wide one collections use
+   (page-head--db, 48px side padding), so the toolbar and the grid take the same
+   left edge as the title. */
 .dash {
   display: flex;
   flex-direction: column;
   gap: 12px;
   box-sizing: border-box;
   min-height: 100%;
-  padding: 20px 24px;
+  padding: 4px 48px 56px;
   color: var(--fg);
+  transition: padding-right 150ms var(--ease-out, ease-out);
 }
 
 .dash-toolbar {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 10px;
+  min-height: 32px;
 }
 
-/* 12 columns, 80px rows. grid-auto-flow: dense lets a small widget fill the
-   gap a wide one left behind. Each widget sets its own span inline. */
+.dash-toolbar .btn-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dash.is-editing .dash-toolbar .btn-sm.primary {
+  margin-left: auto;
+}
+
+.dash-editing-label {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dash-editing-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------- Grid: rows that always fill the width ---------- */
+
 .dash-grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  grid-auto-rows: 80px;
-  grid-auto-flow: dense;
+  position: relative;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
 }
 
+/* A faint dot grid says "this surface is editable" without a frame. The
+   negative margin keeps the widgets on the same edge as the title. */
+.dash.is-editing .dash-grid {
+  margin: 0 -12px;
+  padding: 12px;
+  border-radius: var(--radius-lg, 14px);
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1.2px);
+  background-size: 16px 16px;
+  background-position: 6px 6px;
+}
+
+.dash-row {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* ---------- Widget card ---------- */
+
 .dash-widget {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
-  padding: 12px;
+  box-sizing: border-box;
+  padding: 14px 16px 14px;
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.dash-widget.editing {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-soft);
+  border-radius: var(--radius, 10px);
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out, opacity 120ms ease-out;
 }
 
 .dash-widget-head {
@@ -51,90 +104,238 @@
   align-items: center;
   gap: 8px;
   min-height: 22px;
-  margin-bottom: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--fg);
+  margin-bottom: 10px;
 }
 
-.dash-widget-head > :first-child {
+.dash-widget-title {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
 }
 
-.dash-widget-actions {
+.dash-widget-body {
+  position: relative;
   display: flex;
-  align-items: center;
-  flex: none;
-  gap: 2px;
-  margin-left: auto;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
-.dash-icon-btn {
+/* Edit mode: the card is the thing you grab */
+.dash.is-editing .dash-widget {
+  cursor: pointer;
+  user-select: none;
+}
+
+.dash.is-editing .dash-widget-head {
+  cursor: grab;
+}
+
+.dash.is-editing .dash-widget:hover {
+  border-color: var(--border-strong);
+}
+
+.dash-widget:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dash-widget.selected,
+.dash.is-editing .dash-widget.selected:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.dash-widget.dragging {
+  opacity: 0.45;
+}
+
+/* Where a dragged widget would land: a bar in the gap beside the target */
+.dash-widget.drop-before::before,
+.dash-widget.drop-after::after,
+.dash-add-tile.drop-before::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.dash-widget.drop-before::before,
+.dash-add-tile.drop-before::before {
+  left: -8px;
+}
+
+.dash-widget.drop-after::after {
+  right: -8px;
+}
+
+/* ⋯ — shown on hover or focus, always while its menu is open */
+.dash-anchor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.dash-widget-menu {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
+  margin: -4px -6px -4px 0;
   padding: 0;
   border: 0;
   border-radius: 6px;
   background: none;
   color: var(--muted);
   cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease-out, background 120ms ease-out;
 }
 
-.dash-icon-btn:hover {
+.dash-widget:hover .dash-widget-menu,
+.dash-widget:focus-within .dash-widget-menu,
+.dash-widget.selected .dash-widget-menu,
+.dash-widget-menu[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.dash-widget-menu:hover,
+.dash-widget-menu[aria-expanded='true'] {
   background: var(--hover);
   color: var(--fg);
 }
 
-.dash-icon-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-  background: none;
+.dash-menu {
+  min-width: 168px;
 }
 
-.dash-widget-body {
+.dash-menu .danger {
+  color: var(--danger);
+}
+
+/* Resize handle: two short diagonals in the corner */
+.dash-resize {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  opacity: 0;
+  background:
+    linear-gradient(135deg, transparent 0 55%, var(--muted) 55% 62%, transparent 62% 72%, var(--muted) 72% 79%, transparent 79%);
+  transition: opacity 120ms ease-out;
+  touch-action: none;
+}
+
+.dash-widget:hover .dash-resize,
+.dash-widget.selected .dash-resize {
+  opacity: 0.8;
+}
+
+.dash-size-badge {
+  position: absolute;
+  right: 20px;
+  bottom: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--fg);
+  color: var(--bg);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+/* The add tile is a cell of the grid, not a button in a corner */
+.dash-anchor:has(> .dash-add-tile) {
   display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
   min-width: 0;
-  min-height: 0;
 }
 
-/* Metric */
+.dash-add-tile {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 72px;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius, 10px);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 120ms ease-out, color 120ms ease-out, background 120ms ease-out;
+}
 
-.dash-metric-wrap {
+.dash-add-tile:hover,
+.dash-add-tile:focus-visible,
+.dash-add-tile[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  outline: none;
+}
+
+/* A widget that is not set up yet, in edit mode */
+.dash-setup {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  align-items: flex-start;
   justify-content: center;
-  min-height: 0;
-}
-
-.dash-metric {
-  overflow: hidden;
-  font-size: 32px;
-  font-weight: 600;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg);
-}
-
-.dash-metric-caption {
-  margin-top: 4px;
-  font-size: 12px;
+  gap: 8px;
+  font-size: 13px;
   color: var(--muted);
 }
 
-/* Charts. The svg fills the box; its viewBox is set from the measured box, so
-   the drawing is not stretched. */
+/* ---------- Metric ---------- */
+
+.dash-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dash-metric-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 36px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.dash-metric-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* ---------- Charts ---------- */
 
 .dash-chart-root {
   display: flex;
@@ -160,31 +361,43 @@
   display: block;
   width: 100%;
   height: 100%;
+  overflow: visible;
 }
 
 .dash-chart-note {
   flex: none;
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: 6px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
-.dash-chart-grid,
-.dash-chart-axis {
+.dash-chart-grid {
   stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dash-chart-axis {
+  stroke: var(--border-strong);
   stroke-width: 1;
 }
 
 .dash-chart-tick,
 .dash-chart-label {
-  font-size: 11px;
+  font-size: 11.5px;
   fill: var(--muted);
+}
+
+.dash-chart-value {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  fill: var(--fg);
 }
 
 .dash-chart-line {
   fill: none;
-  stroke: var(--accent);
-  stroke-width: 2;
+  stroke: var(--fg);
+  stroke-opacity: 0.55;
+  stroke-width: 1.75;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
@@ -196,7 +409,7 @@
 
 .dash-chart-slice {
   stroke: var(--card);
-  stroke-width: 1;
+  stroke-width: 1.5;
 }
 
 .dash-chart-hole {
@@ -208,7 +421,7 @@
   inset: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
 }
 
 .dash-chart-pie > .dash-chart {
@@ -218,32 +431,32 @@
 }
 
 .dash-legend {
-  flex: 0 1 40%;
+  flex: 0 1 46%;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
   max-height: 100%;
   margin: 0;
-  padding: 0;
+  padding: 0 2px 0 0;
   overflow: auto;
   list-style: none;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--fg);
 }
 
 .dash-legend li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
 .dash-legend-swatch {
   flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
 }
 
 .dash-legend-label {
@@ -260,7 +473,7 @@
   color: var(--muted);
 }
 
-/* Table */
+/* ---------- Table ---------- */
 
 .dash-table-root {
   display: flex;
@@ -268,6 +481,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  margin: 0 -8px;
 }
 
 .dash-table-scroll {
@@ -278,88 +492,94 @@
 
 .dash-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--fg);
 }
 
 .dash-table th,
 .dash-table td {
-  padding: 6px 8px;
+  height: 32px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--border);
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .dash-table th {
   position: sticky;
   top: 0;
   z-index: 1;
-  padding-top: 0;
+  height: 28px;
+  font-size: 12px;
   font-weight: 500;
-  white-space: nowrap;
   color: var(--muted);
   background: var(--card);
 }
 
-.dash-table td {
-  max-width: 16rem;
+.dash-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.dash-cell {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.dash-table-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: var(--fg);
-  text-align: left;
+.dash-table-row {
   cursor: pointer;
 }
 
-.dash-table-link:hover {
-  color: var(--accent);
-  text-decoration: underline;
+.dash-table-row:hover td {
+  background: var(--hover);
+}
+
+.dash-table-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .dash-table-foot {
   flex: none;
-  padding-top: 6px;
+  padding: 6px 8px 0;
   font-size: 12px;
   color: var(--muted);
 }
 
-/* Text: plain, line breaks kept */
+/* ---------- Text ---------- */
 
 .dash-text {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--fg);
 }
 
-/* States */
+/* ---------- States ---------- */
 
-.dash-error {
+.dash-error,
+.dash-empty {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   justify-content: center;
   padding: 8px;
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
   text-align: center;
   color: var(--muted);
 }
 
 .dash-skeleton {
   flex: 1 1 auto;
-  min-height: 40px;
+  min-height: 36px;
   border-radius: 6px;
   background: linear-gradient(90deg, var(--hover) 25%, var(--active) 50%, var(--hover) 75%);
   background-size: 200% 100%;
@@ -375,71 +595,329 @@
   }
 }
 
-.dash-empty {
+.dash-empty-state {
   display: flex;
-  flex: 1 1 auto;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 16px;
-  font-size: 13px;
+  gap: 16px;
+  padding: 48px 24px;
+  border: 1.5px dashed var(--border);
+  border-radius: var(--radius-lg, 14px);
   text-align: center;
+}
+
+.dash-empty-state > * {
+  max-width: 520px;
+}
+
+.dash-empty-hint {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
   color: var(--muted);
 }
 
-/* Widget editor: sits inside .dialog */
-
-.dash-editor {
+.dash-suggestions {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.dash-editor-row {
-  display: flex;
-  align-items: flex-end;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
 }
 
-.dash-editor-field {
+.dash-suggestions .btn-sm,
+.dash-empty-state .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- Configuration panel ---------- */
+
+.dash.has-panel {
+  padding-right: calc(400px + 32px);
+}
+
+.dash-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 300;
   display: flex;
-  flex: 1 1 180px;
   flex-direction: column;
-  gap: 4px;
+  width: 400px;
+  max-width: 100vw;
+  box-sizing: border-box;
+  background: var(--card);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  color: var(--fg);
+}
+
+.dash-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 14px 12px 12px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dash-panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  outline: none;
+}
+
+.dash-panel-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 20px 24px;
+}
+
+.dash-panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
-  font-size: 12.5px;
+}
+
+.dash-panel-label {
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
 }
 
-.dash-editor-field input,
-.dash-editor-field select,
-.dash-editor-field textarea {
+.dash-panel-input,
+.dash-panel-textarea,
+.dpick-btn,
+.dpick-search {
   width: 100%;
   box-sizing: border-box;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm, 7px);
   background: var(--bg);
   color: var(--fg);
   font: inherit;
+  font-size: 14px;
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
 }
 
-.dash-editor-field textarea {
-  min-height: 96px;
+.dash-panel-input {
+  height: 34px;
+  padding: 0 10px;
+}
+
+.dash-panel-textarea {
+  min-height: 160px;
+  padding: 8px 10px;
+  line-height: 1.5;
   resize: vertical;
 }
 
-.dash-editor-check {
+.dash-panel-input:focus,
+.dash-panel-textarea:focus,
+.dpick-btn:focus-visible,
+.dpick-search:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: none;
+}
+
+.dash-panel-input::placeholder,
+.dash-panel-textarea::placeholder,
+.dpick-search::placeholder {
+  color: var(--muted);
+}
+
+.dash-panel-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dash-panel-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.dash-panel-check input {
+  accent-color: var(--accent);
+}
+
+.dash-panel-more {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.dash-panel-more > summary {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.dash-panel-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dash-panel-more > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: 0 4px 0 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 120ms ease-out;
+}
+
+.dash-panel-more[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.dash-panel-more > summary:hover {
   color: var(--fg);
+}
+
+.dash-panel-more[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* What is still missing before Done — guidance, not an error, so it is not red */
+.dash-panel-problem {
+  flex: none;
+  margin: 0;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.dash-panel-foot {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+
+.dash-panel .fs-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dash-icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.dash-icon-btn:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* Widget type tiles */
+.dash-type-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dash-type {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 64px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 7px);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease-out, background 120ms ease-out, color 120ms ease-out;
+}
+
+.dash-type:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.dash-type.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dash-type:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Any-of groups (inside "More options") */
+.dash-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dash-editor-field {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.dash-editor-field select,
+.dash-editor-field input {
+  width: 100%;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm, 7px);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
 }
 
 .dash-editor-hint {
   margin: 0;
   font-size: 12px;
+  line-height: 1.45;
   color: var(--muted);
 }
 
@@ -449,34 +927,387 @@
   gap: 8px;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm, 7px);
 }
 
 .dash-editor-group-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
 }
 
-/* Phones: one column, widgets take the full width whatever span they asked for */
+/* ---------- Pickers ---------- */
+
+.dpick {
+  position: relative;
+  min-width: 0;
+}
+
+.dpick-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dpick-btn:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+.dpick-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.dpick-btn > svg:last-child {
+  flex: none;
+  color: var(--muted);
+}
+
+.dpick-btn-label,
+.dpick-placeholder {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dpick-placeholder {
+  color: var(--muted);
+}
+
+.dpick-item-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.dpick-pop {
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 240px;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 10px);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.dpick-search {
+  flex: none;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13.5px;
+}
+
+.dpick-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dpick-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.dpick-item > span:not(.dpick-item-icon):not(.dpick-item-hint) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dpick-item.active {
+  background: var(--hover);
+}
+
+.dpick-item.selected {
+  font-weight: 600;
+}
+
+.dpick-item.selected .dpick-item-icon {
+  color: var(--accent);
+}
+
+.dpick-item-hint {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dpick-empty {
+  padding: 10px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.dpick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dpick-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--hover);
+  font-size: 13px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.dpick-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.dpick-chip.dragging {
+  opacity: 0.5;
+}
+
+.dpick-chip.drop-before {
+  box-shadow: -4px 0 0 -1px var(--accent);
+}
+
+.dpick-chip.drop-after {
+  box-shadow: 4px 0 0 -1px var(--accent);
+}
+
+.dpick-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.dpick-chip-x:hover {
+  background: var(--active);
+  color: var(--fg);
+}
+
+.dpick-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dpick-add:hover {
+  border-color: var(--muted);
+  color: var(--fg);
+}
+
+/* Segmented control */
+.dseg {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.dseg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dseg-btn:hover {
+  color: var(--fg);
+}
+
+.dseg-btn.on {
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.dseg-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---------- Narrow screens ---------- */
+
+/* The panel stops sharing the screen: below this width it covers the page. */
+@media (max-width: 1099.98px) {
+  .dash.has-panel {
+    padding-right: 48px;
+  }
+}
+
+@media (max-width: 899.98px) {
+  .dash-editing-hint {
+    display: none;
+  }
+}
+
 @media (max-width: 719.98px) {
-  .dash {
-    padding: 12px;
+  .dash,
+  .dash.has-panel {
+    padding: 4px 16px 32px;
   }
 
-  .dash-grid {
-    grid-template-columns: minmax(0, 1fr);
+  .dash.is-editing .dash-grid {
+    margin: 0 -8px;
+    padding: 8px;
   }
 
-  .dash-grid > .dash-widget {
-    grid-column: 1 / -1 !important;
+  /* One column: rows stack, every widget takes its own height */
+  .dash-row {
+    display: flex;
+    flex-direction: column;
+    height: auto !important;
+  }
+
+  .dash-widget {
+    height: var(--dash-h, 240px);
+  }
+
+  .dash-anchor:has(> .dash-add-tile) {
+    height: 72px;
+  }
+
+  .dash-resize,
+  .dash-widget.drop-before::before,
+  .dash-widget.drop-after::after {
+    display: none;
+  }
+
+  .dash-widget-menu {
+    opacity: 1;
+  }
+
+  .dash-metric-value {
+    font-size: 32px;
+  }
+}
+
+@media (max-width: 640px) {
+  .dash-panel {
+    width: 100vw;
+    border-left: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .dash-skeleton {
     animation: none;
+  }
+
+  .dash,
+  .dash-widget,
+  .dash-type,
+  .dash-add-tile {
+    transition: none;
+  }
+}
+
+/* ---------- Late additions ---------- */
+
+/* Pie in a narrow card: legend under the donut instead of beside it */
+.dash-chart-pie--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.dash-chart-pie--stack > .dash-chart {
+  flex: 0 0 60%;
+  height: 60%;
+}
+
+.dash-chart-pie--stack > .dash-legend {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* One column: a metric is a number, not a tile — it takes the height it needs */
+@media (max-width: 719.98px) {
+  .dash-widget--metric,
+  .dash-widget--text {
+    height: auto;
+    min-height: 112px;
+  }
+}
+
+/* Short widgets of the same width share one column of a taller row, each at
+   its own height (flex weights from h, set inline), instead of stretching. */
+.dash-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dash-stack > .dash-widget {
+  min-height: 0;
+}
+
+@media (max-width: 719.98px) {
+  .dash-stack {
+    display: contents;
+  }
+
+  .dash-stack > .dash-widget {
+    flex: none !important;
   }
 }

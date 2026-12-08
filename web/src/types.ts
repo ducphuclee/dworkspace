@@ -404,6 +404,8 @@ export interface WidgetQuery {
   sort?: string;
   limit?: number;
   columns?: string[];
+  /** bar/line/pie: leave out the "" bucket (before the limit). */
+  hideEmpty?: boolean;
 }
 
 export interface DashboardWidget {
@@ -435,6 +437,8 @@ export interface WidgetResult {
   truncated?: boolean;
   rows?: { id: string; title: string; icon: string; props: Record<string, unknown> }[];
   total?: number;
+  /** metric with filters: row count of the same collection without them. */
+  of?: number;
   error?: 'unavailable' | 'invalid' | 'timeout' | 'failed';
   message?: string;
   code?: string;

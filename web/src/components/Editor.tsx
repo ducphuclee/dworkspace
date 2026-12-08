@@ -1535,7 +1535,7 @@ function PageHeader({
       {/* The icon row lives OUTSIDE .page-head so it can dock (sticky) on the
           collapsed cover strip while scrolling — the big emoji stays fully
           visible instead of sliding half-hidden under the banner. */}
-      <div className={'page-icon-row' + (page.type === 'collection' ? ' page-icon-row--db' : '')}>
+      <div className={'page-icon-row' + (pageTypeSpec(page.type).wide ? ' page-icon-row--db' : '')}>
         {icon && (
           <button className="page-icon icon-trigger" onClick={() => setIconPickerOpen((o) => !o)}>
             <PageIcon icon={icon} size={54} />
@@ -1579,7 +1579,7 @@ function PageHeader({
           />
         )}
       </div>
-      <div className={'page-head' + (cover ? ' with-cover' : '') + (page.type === 'collection' ? ' page-head--db' : '')}>
+      <div className={'page-head' + (cover ? ' with-cover' : '') + (pageTypeSpec(page.type).wide ? ' page-head--db' : '')}>
         <textarea
           ref={titleRef}
           {...navItem('title', { keepTabOrder: true })}

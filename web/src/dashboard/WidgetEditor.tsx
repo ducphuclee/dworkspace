@@ -21,7 +21,11 @@ import { WIDGET_TYPES, WIDGETS, clampSize, widgetProblem } from './widgetRegistr
 const DEFAULT_QUERY: WidgetQuery = { aggregate: 'count' };
 const MAX_COLUMNS = 12;
 const MAX_FILTERS = 20;
+const MAX_GROUPS = 10;
+const MAX_GROUP_CONDITIONS = 20;
 const GROUP_TYPES: PropDef['type'][] = ['select', 'multiselect', 'person', 'checkbox', 'text', 'url', 'date', 'number'];
+// Properties whose value is computed or linked, so a table cannot sort by them.
+const UNSORTABLE: PropDef['type'][] = ['formula', 'rollup', 'relation', 'backrelation', 'checklist', 'lastActivity'];
 const NO_VALUE_OPS: FilterOp[] = ['is_empty', 'is_not_empty'];
 
 const AGGREGATES: { op: AggregateOp; label: () => string }[] = [
@@ -71,13 +75,27 @@ function isChart(type: WidgetType): boolean {
   return type === 'bar' || type === 'line' || type === 'pie';
 }
 
+// A table sort is "<property id>:<asc|desc>". Charts keep their own values
+// (SORTS), which have no colon, so the two never read as each other.
+function sortProp(sort: string | undefined): string | undefined {
+  if (!sort || !sort.includes(':')) return undefined;
+  return sort.slice(0, sort.lastIndexOf(':'));
+}
+
+function sortDir(sort: string | undefined): 'asc' | 'desc' {
+  return sort?.endsWith(':desc') ? 'desc' : 'asc';
+}
+
 // Keeps only the settings the widget's type reads. The server refuses a
-// group-by on a metric or a sort on a table, so a leftover one from a
-// previous type must not travel with the save.
+// group-by on a metric or a sort the type does not take, so a leftover one from
+// a previous type must not travel with the save. Groups with no conditions are
+// dropped here, so an emptied group never reaches the server.
 function forType(w: DashboardWidget): DashboardWidget {
   if (w.type === 'text') return { id: w.id, type: w.type, title: w.title, w: w.w, h: w.h, text: w.text ?? '' };
   const q = w.query ?? DEFAULT_QUERY;
   const chart = isChart(w.type);
+  const table = w.type === 'table';
+  const groups = (q.filterGroups ?? []).filter((g) => g.length > 0);
   return {
     ...w,
     text: undefined,
@@ -85,8 +103,15 @@ function forType(w: DashboardWidget): DashboardWidget {
       ...q,
       groupBy: chart ? q.groupBy : undefined,
       bucket: chart ? q.bucket : undefined,
-      sort: chart ? q.sort : undefined,
-      columns: w.type === 'table' ? q.columns : undefined,
+      sort: chart
+        ? SORTS.some((s) => s.value === q.sort)
+          ? q.sort
+          : undefined
+        : table && sortProp(q.sort) !== undefined
+          ? q.sort
+          : undefined,
+      columns: table ? q.columns : undefined,
+      filterGroups: groups.length > 0 ? groups : undefined,
     },
   };
 }
@@ -98,6 +123,7 @@ function pruneTo(w: DashboardWidget, props: PropDef[]): DashboardWidget {
   const has = (id: string | undefined) => !!id && props.some((p) => p.id === id);
   const groupBy = has(q.groupBy) ? q.groupBy : undefined;
   const groupProp = props.find((p) => p.id === groupBy);
+  const sp = sortProp(q.sort);
   return {
     ...w,
     query: {
@@ -105,6 +131,7 @@ function pruneTo(w: DashboardWidget, props: PropDef[]): DashboardWidget {
       property: has(q.property) ? q.property : undefined,
       groupBy,
       bucket: groupProp?.type === 'date' ? q.bucket : undefined,
+      sort: sp !== undefined && !has(sp) ? undefined : q.sort,
       columns: q.columns?.filter((c) => has(c)),
       filters: q.filters?.filter((f) => has(f.property)),
       filterGroups: q.filterGroups
@@ -119,6 +146,54 @@ function Field({ id, label, wide, children }: { id: string; label: string; wide?
     <div className="dash-editor-field" style={wide ? { flexBasis: '100%' } : undefined}>
       <label htmlFor={id}>{label}</label>
       {children}
+    </div>
+  );
+}
+
+// One condition: property, operator, value. Used by the flat filters and by
+// every condition inside a filter group.
+function FilterRow({
+  f,
+  schema,
+  removeLabel,
+  onChange,
+  onRemove,
+}: {
+  f: Filter;
+  schema: PropDef[];
+  removeLabel: string;
+  onChange: (p: Partial<Filter>) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="dash-editor-row">
+      <div className="dash-editor-field">
+        <select aria-label={t('Property')} value={f.property} onChange={(e) => onChange({ property: e.target.value })}>
+          <option value="">{t('Choose a property')}</option>
+          {schema.map((p) => (
+            <option key={p.id} value={p.id}>{p.name || p.id}</option>
+          ))}
+        </select>
+      </div>
+      <div className="dash-editor-field">
+        <select
+          aria-label={t('Condition')}
+          value={f.op ?? 'is'}
+          onChange={(e) => onChange({ op: e.target.value as FilterOp })}
+        >
+          {FILTER_OPS.map((o) => (
+            <option key={o.op} value={o.op}>{o.label()}</option>
+          ))}
+        </select>
+      </div>
+      {!NO_VALUE_OPS.includes(f.op ?? 'is') && (
+        <div className="dash-editor-field">
+          <input type="text" aria-label={t('Value')} value={f.value} onChange={(e) => onChange({ value: e.target.value })} />
+        </div>
+      )}
+      <button className="dash-icon-btn" title={removeLabel} aria-label={removeLabel} onClick={onRemove}>
+        <Trash2 size={14} />
+      </button>
     </div>
   );
 }
@@ -195,12 +270,26 @@ export default function WidgetEditor(props: {
   const groupProps = schema.filter((p) => GROUP_TYPES.includes(p.type));
   const columns = q.columns ?? [];
   const filters = q.filters ?? [];
+  const groups = q.filterGroups ?? [];
+  const sortOptions = schema.filter((p) => !UNSORTABLE.includes(p.type));
+  const tableSortProp = sortProp(q.sort);
 
   const setFilters = (next: Filter[]) => patchQuery({ filters: next });
   const updateFilter = (i: number, p: Partial<Filter>) =>
     setFilters(filters.map((f, j) => (j === i ? { ...f, ...p } : f)));
-  const addFilter = () => setFilters([...filters, { property: schema[0]?.id ?? '', op: 'is', value: '' }]);
+  const newFilter = (): Filter => ({ property: schema[0]?.id ?? '', op: 'is', value: '' });
+  const addFilter = () => setFilters([...filters, newFilter()]);
   const removeFilter = (i: number) => setFilters(filters.filter((_, j) => j !== i));
+
+  const setGroups = (next: Filter[][]) => patchQuery({ filterGroups: next });
+  const updateGroupFilter = (gi: number, fi: number, p: Partial<Filter>) =>
+    setGroups(groups.map((g, j) => (j === gi ? g.map((f, k) => (k === fi ? { ...f, ...p } : f)) : g)));
+  const removeGroupFilter = (gi: number, fi: number) =>
+    setGroups(groups.map((g, j) => (j === gi ? g.filter((_, k) => k !== fi) : g)));
+  const addGroupFilter = (gi: number) =>
+    setGroups(groups.map((g, j) => (j === gi ? [...g, newFilter()] : g)));
+  const addGroup = () => setGroups([...groups, [newFilter()]]);
+  const removeGroup = (gi: number) => setGroups(groups.filter((_, j) => j !== gi));
 
   const toggleColumn = (id: string) => {
     const on = columns.includes(id);
@@ -208,7 +297,9 @@ export default function WidgetEditor(props: {
     patchQuery({ columns: on ? columns.filter((c) => c !== id) : [...columns, id] });
   };
 
-  const filterProblem = filters.some((f) => !f.property) ? 'Choose a property for every filter.' : null;
+  const hasBlankCondition =
+    filters.some((f) => !f.property) || groups.some((g) => g.some((f) => !f.property));
+  const filterProblem = hasBlankCondition ? 'Choose a property for every filter.' : null;
   const problem = widgetProblem(w) ?? filterProblem;
 
   const save = () => props.onSave(forType(w));
@@ -335,6 +426,38 @@ export default function WidgetEditor(props: {
                   </Field>
                 )}
 
+                {w.type === 'table' && (
+                  <Field id="dash-widget-table-sort" label={t('Sort')}>
+                    <select
+                      id="dash-widget-table-sort"
+                      value={tableSortProp ?? ''}
+                      onChange={(e) =>
+                        patchQuery({
+                          sort: e.target.value ? `${e.target.value}:${sortDir(q.sort)}` : undefined,
+                        })
+                      }
+                    >
+                      <option value="">{t('Default')}</option>
+                      {sortOptions.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name || p.id}</option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+
+                {w.type === 'table' && tableSortProp !== undefined && (
+                  <Field id="dash-widget-table-sort-dir" label={t('Direction')}>
+                    <select
+                      id="dash-widget-table-sort-dir"
+                      value={sortDir(q.sort)}
+                      onChange={(e) => patchQuery({ sort: `${tableSortProp}:${e.target.value}` })}
+                    >
+                      <option value="asc">{t('Ascending')}</option>
+                      <option value="desc">{t('Descending')}</option>
+                    </select>
+                  </Field>
+                )}
+
                 {(isChart(w.type) || w.type === 'table') && (
                   <Field id="dash-widget-limit" label={t('Limit')}>
                     <input
@@ -375,49 +498,14 @@ export default function WidgetEditor(props: {
                 <div className="dash-editor-field">
                   <span>{t('Filters')}</span>
                   {filters.map((f, i) => (
-                    <div className="dash-editor-row" key={i}>
-                      <div className="dash-editor-field">
-                        <select
-                          aria-label={t('Property')}
-                          value={f.property}
-                          onChange={(e) => updateFilter(i, { property: e.target.value })}
-                        >
-                          <option value="">{t('Choose a property')}</option>
-                          {schema.map((p) => (
-                            <option key={p.id} value={p.id}>{p.name || p.id}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="dash-editor-field">
-                        <select
-                          aria-label={t('Condition')}
-                          value={f.op ?? 'is'}
-                          onChange={(e) => updateFilter(i, { op: e.target.value as FilterOp })}
-                        >
-                          {FILTER_OPS.map((o) => (
-                            <option key={o.op} value={o.op}>{o.label()}</option>
-                          ))}
-                        </select>
-                      </div>
-                      {!NO_VALUE_OPS.includes(f.op ?? 'is') && (
-                        <div className="dash-editor-field">
-                          <input
-                            type="text"
-                            aria-label={t('Value')}
-                            value={f.value}
-                            onChange={(e) => updateFilter(i, { value: e.target.value })}
-                          />
-                        </div>
-                      )}
-                      <button
-                        className="dash-icon-btn"
-                        title={t('Remove filter')}
-                        aria-label={t('Remove filter')}
-                        onClick={() => removeFilter(i)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                    <FilterRow
+                      key={i}
+                      f={f}
+                      schema={schema}
+                      removeLabel={t('Remove filter')}
+                      onChange={(p) => updateFilter(i, p)}
+                      onRemove={() => removeFilter(i)}
+                    />
                   ))}
                   <div>
                     <button
@@ -426,6 +514,56 @@ export default function WidgetEditor(props: {
                       onClick={addFilter}
                     >
                       <Plus size={14} /> {t('Add filter')}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="dash-editor-field">
+                  <span>{t('Any of these groups')}</span>
+                  <p className="dash-editor-hint">
+                    {t('A row must match every filter above and at least one of these groups.')}
+                  </p>
+                  {groups.map((g, gi) => (
+                    <div className="dash-editor-group" key={gi}>
+                      <div className="dash-editor-group-head">
+                        <span>{t('Group {n}', { n: gi + 1 })}</span>
+                        <button
+                          className="dash-icon-btn"
+                          title={t('Remove group')}
+                          aria-label={t('Remove group')}
+                          onClick={() => removeGroup(gi)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                      {g.map((f, fi) => (
+                        <FilterRow
+                          key={fi}
+                          f={f}
+                          schema={schema}
+                          removeLabel={t('Remove condition')}
+                          onChange={(p) => updateGroupFilter(gi, fi, p)}
+                          onRemove={() => removeGroupFilter(gi, fi)}
+                        />
+                      ))}
+                      <div>
+                        <button
+                          className="btn btn-sm"
+                          disabled={schema.length === 0 || g.length >= MAX_GROUP_CONDITIONS}
+                          onClick={() => addGroupFilter(gi)}
+                        >
+                          <Plus size={14} /> {t('Add condition')}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  <div>
+                    <button
+                      className="btn btn-sm"
+                      disabled={schema.length === 0 || groups.length >= MAX_GROUPS}
+                      onClick={addGroup}
+                    >
+                      <Plus size={14} /> {t('Add group')}
                     </button>
                   </div>
                 </div>

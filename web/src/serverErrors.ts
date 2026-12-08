@@ -1,4 +1,5 @@
 import { plural, t } from './i18n';
+import { dashboardIssueText } from './dashboard/issues';
 
 // The server's side of the translation.
 //
@@ -219,6 +220,12 @@ export function serverMessage(code: string, fallback: string, data?: ErrorData):
       return t('The consequences of this deletion could not be determined. Please try again.');
     case 'file_too_large':
       return fallback; // already built and translated on this side
+
+    // ---- dashboards ----
+    case 'dashboard_invalid':
+      return dashboardIssueText(String(data?.reason ?? ''), data, fallback);
+    case 'dashboard_source':
+      return t('That collection is not available here.');
     default:
       return fallback;
   }

@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Minus, Pencil, Pl
 import './dashboard.css';
 import { api } from '../api';
 import AnchoredMenu from '../components/AnchoredMenu';
+import { loadMembers } from '../components/PropertyValue';
 import { confirm } from '../dialog';
 import { t } from '../i18n';
 import { useMenuDismiss } from '../modal';
@@ -14,6 +15,7 @@ import MetricWidget from './widgets/MetricWidget';
 import TableWidget from './widgets/TableWidget';
 import TextWidget from './widgets/TextWidget';
 import { useDashboardData } from './useDashboardData';
+import { dashboardIssueText } from './issues';
 import { WIDGET_TYPES, WIDGETS, clampSize, newWidget, widgetProblem, widgetSources } from './widgetRegistry';
 import WidgetEditor from './WidgetEditor';
 
@@ -25,7 +27,7 @@ function errorText(r: WidgetResult): string {
     case 'unavailable':
       return t('No access to this data, or it no longer exists.');
     case 'invalid':
-      return r.message ?? t('This widget is not set up correctly.');
+      return dashboardIssueText(r.code, r.params, r.message ?? t('This widget is not set up correctly.'));
     case 'timeout':
       return t('Took too long. Try a narrower filter.');
     default:
@@ -65,6 +67,8 @@ export default function DashboardPage(props: {
   const [editing, setEditing] = useState(false);
   const [editingWidget, setEditingWidget] = useState<DashboardWidget | null>(null);
   const [schemas, setSchemas] = useState<Map<string, PropDef[]>>(() => new Map());
+  // userId → display name, for person properties. loadMembers caches the list.
+  const [people, setPeople] = useState<Map<string, string>>(() => new Map());
   const [loadError, setLoadError] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const addRef = useRef<HTMLSpanElement>(null);
@@ -180,6 +184,20 @@ export default function DashboardPage(props: {
     },
     [runSave],
   );
+
+  // Member names, once per mount.
+  useEffect(() => {
+    let alive = true;
+    void loadMembers().then((list) => {
+      if (!alive) return;
+      const byId = new Map<string, string>();
+      for (const m of list) byId.set(m.userId, m.name);
+      setPeople(byId);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Schemas for labels (chart group property, table columns), once per source.
   useEffect(() => {
@@ -304,6 +322,7 @@ export default function DashboardPage(props: {
             result={r}
             widget={w}
             prop={schemas.get(w.source ?? '')?.find((p) => p.id === w.query?.groupBy)}
+            people={people}
           />
         );
       case 'table':
@@ -312,6 +331,7 @@ export default function DashboardPage(props: {
             result={r}
             widget={w}
             schema={schemas.get(w.source ?? '')}
+            people={people}
             onOpenRow={(id) => onNavigate(id)}
           />
         );

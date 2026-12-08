@@ -437,6 +437,8 @@ export interface WidgetResult {
   total?: number;
   error?: 'unavailable' | 'invalid' | 'timeout' | 'failed';
   message?: string;
+  code?: string;
+  params?: Record<string, unknown>;
 }
 
 export interface Sort {

@@ -4,13 +4,15 @@ import { formatNumber } from '../../format';
 
 type Row = NonNullable<WidgetResult['rows']>[number];
 
-/** One cell as text. Option ids become option names; everything else is
- *  shown as plainly as its type allows. */
-function cellText(v: unknown, prop: PropDef | undefined): string {
+/** One cell as text. Option ids become option names, person ids become names;
+ *  everything else is shown as plainly as its type allows. */
+function cellText(v: unknown, prop: PropDef | undefined, people?: Map<string, string>): string {
   const options = prop?.options ?? [];
-  const named = (id: string) => options.find((o) => o.id === id)?.name ?? id;
+  const isPerson = prop?.type === 'person';
+  const named = (id: string) =>
+    isPerson ? (people?.get(id) ?? id) : (options.find((o) => o.id === id)?.name ?? id);
   if (v === null || v === undefined) return '';
-  if (typeof v === 'string') return options.length ? named(v) : v;
+  if (typeof v === 'string') return options.length || isPerson ? named(v) : v;
   if (typeof v === 'number') return formatNumber(v);
   if (typeof v === 'boolean') return v ? '✓' : '—';
   if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? named(x) : String(x))).join(', ');
@@ -22,11 +24,13 @@ export default function TableWidget({
   result,
   widget,
   schema,
+  people,
   onOpenRow,
 }: {
   result?: WidgetResult;
   widget: DashboardWidget;
   schema?: PropDef[];
+  people?: Map<string, string>;
   onOpenRow: (id: string) => void;
 }) {
   if (!result) return <div className="dash-skeleton" />;
@@ -59,7 +63,7 @@ export default function TableWidget({
                   </button>
                 </td>
                 {columns.map((c) => (
-                  <td key={c.id}>{cellText(row.props?.[c.id], c.prop)}</td>
+                  <td key={c.id}>{cellText(row.props?.[c.id], c.prop, people)}</td>
                 ))}
               </tr>
             ))}

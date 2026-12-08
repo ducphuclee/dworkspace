@@ -68,7 +68,12 @@ for (const t of ['How we write', 'Onboarding', 'Release checklist', 'Meeting not
   await page(t, handbook.id);
 }
 await page('Product roadmap');
-await page('Design principles');
+// One paragraph of text, so the inline-comment shot has a sentence to select.
+const principles = await page('Design principles');
+await call('PATCH', `/api/pages/${principles.id}`, {
+  content: [{ id: 'principle-1', type: 'paragraph', props: {}, children: [],
+    content: [{ type: 'text', text: 'Write for the reader who arrives with a question, not for the one who already knows the answer.', styles: {} }] }],
+});
 
 // A second collection to relate to, so the relation property has somewhere to
 // point and the wiki can photograph one that is actually filled in.
@@ -139,6 +144,28 @@ for (const [title, status, area, due, effort, blocked, sys] of rows) {
     system: sys >= 0 ? [sysRows[sys]] : [],
   });
 }
+
+// A dashboard over the Tasks rows above: two counts, a bar and a pie chart, the
+// latest rows and a note. Every number is computed when the page is opened, so
+// the figures here are whatever the rows above add up to. The pie groups by
+// area, a multi-select, so a row tagged with two areas counts once in each.
+const dash = (await page('Team dashboard', null, 'dashboard')).id;
+await call('PUT', `/api/dashboards/${dash}`, {
+  widgets: [
+    { id: 'open', type: 'metric', title: 'Open tasks', w: 3, h: 2, source: tasks,
+      query: { aggregate: 'count', filters: [{ property: 'status', op: 'is_not', value: 'done' }] } },
+    { id: 'all', type: 'metric', title: 'All tasks', w: 3, h: 2, source: tasks,
+      query: { aggregate: 'count' } },
+    { id: 'by-status', type: 'bar', title: 'Tasks by status', w: 6, h: 4, source: tasks,
+      query: { aggregate: 'count', groupBy: 'status' } },
+    { id: 'share', type: 'pie', title: 'Work by area', w: 4, h: 4, source: tasks,
+      query: { aggregate: 'count', groupBy: 'area' } },
+    { id: 'latest', type: 'table', title: 'Latest tasks', w: 8, h: 4, source: tasks,
+      query: { aggregate: 'count', columns: ['status', 'due'], limit: 5 } },
+    { id: 'note', type: 'text', title: 'Note', w: 12, h: 2,
+      text: 'Invented figures for the wiki. Every number here is computed from the Tasks collection.' },
+  ],
+});
 
 const pages = await call('GET', '/api/pages');
 

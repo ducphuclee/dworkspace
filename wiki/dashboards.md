@@ -7,6 +7,8 @@ its configuration: which widgets, where they sit, and what each one asks. It
 never stores a copy of the data. Every number is computed when someone opens the
 page, for the person looking, and nothing is cached.
 
+![A dashboard: two counts, a bar chart by status, a pie chart by area, the latest rows and a note — all computed live from one collection.](img/dashboard.png)
+
 ## Creating one
 
 - The **＋** beside **Documents** in the sidebar offers **Page** or **Dashboard**.

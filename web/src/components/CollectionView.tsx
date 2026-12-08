@@ -31,6 +31,7 @@ import { readViewId, readViewScroll, writeViewId, writeViewScroll } from '../pag
 import { AgentDot } from './AgentBadge';
 import { planCard, isBlank, zoneOf, contactKind, needsLabel } from '../cardLayout';
 import SchemaEditor from './SchemaEditor';
+import { Picker, Segmented } from '../dashboard/Picker';
 import GalleryView from './GalleryView';
 import ListView from './ListView';
 import { PageIcon } from '../pageIcon';
@@ -1687,11 +1688,15 @@ export function FilterSortControls({
               <div key={rowKey} className="fs-filter">
                 <div className="fs-filter-head">
                   <span className="fs-label">{propName(f.property)}</span>
-                  <select
-                    className="prop-select fs-op"
+                  <Picker
+                    className="fs-op"
+                    ariaLabel={t('Condition')}
+                    placeholder={t('Condition')}
+                    searchable={false}
                     value={op}
-                    onChange={(e) => {
-                      const nextOp = e.target.value as FilterOp;
+                    items={opsFor(f.property).map((o) => ({ value: o.value, label: o.label }))}
+                    onChange={(v) => {
+                      const nextOp = v as FilterOp;
                       // Changing the operator keeps what still applies and drops
                       // what does not: a range's second date is meaningless under
                       // "after", a tick list under "contains".
@@ -1702,13 +1707,7 @@ export function FilterSortControls({
                         value2: nextOp === 'between' ? f.value2 : undefined,
                       });
                     }}
-                  >
-                    {opsFor(f.property).map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                   <button
                     className="icon-btn danger fs-remove"
                     title={t('Remove filter')}
@@ -1759,18 +1758,14 @@ export function FilterSortControls({
                         </div>
                       )
                     ) : options.length > 0 ? (
-                      <select
-                        className="prop-select"
+                      <Picker
+                        ariaLabel={t('Value')}
+                        placeholder={t('Choose a value')}
+                        clearLabel="—"
                         value={f.value}
-                        onChange={(e) => patch({ value: e.target.value, values: undefined })}
-                      >
-                        <option value="">—</option>
-                        {options.map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
+                        items={options}
+                        onChange={(v) => patch({ value: v, values: undefined })}
+                      />
                     ) : isDate ? (
                       <DateFilterValue value={f.value} onChange={(v) => patch({ value: v, values: undefined })} />
                     ) : (
@@ -1793,78 +1788,63 @@ export function FilterSortControls({
               </div>
             );
           })}
-          <select
-            className="prop-select fs-add"
+          <Picker
+            className="fs-add"
+            ariaLabel={t('Add filter')}
+            placeholder={t('Add filter')}
+            searchPlaceholder={t('Search properties…')}
             value=""
-            onChange={(e) => {
-              if (!e.target.value) return;
-              onChange({ filters: [...filters, { property: e.target.value, op: 'is', value: '' }] });
+            items={schema.map((p) => ({ value: p.id, label: p.name, icon: propTypeIcon(p.type) }))}
+            onChange={(v) => {
+              if (!v) return;
+              onChange({ filters: [...filters, { property: v, op: 'is', value: '' }] });
             }}
-          >
-            <option value="">{t('+ Add filter…')}</option>
-            {schema.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          />
               </>
             )}
             {open === 'sort' && (
               <>
           <div className="fs-row">
-            <select
-              className="prop-select"
+            <Picker
+              ariaLabel={t('Sort by')}
+              placeholder={t('No sort')}
+              clearLabel={t('No sort')}
               value={sort?.property ?? ''}
-              onChange={(e) =>
+              items={schema.map((p) => ({ value: p.id, label: p.name, icon: propTypeIcon(p.type) }))}
+              onChange={(v) =>
                 onChange({
-                  sort: e.target.value ? { property: e.target.value, dir: sort?.dir ?? 'asc' } : null,
+                  sort: v ? { property: v, dir: sort?.dir ?? 'asc' } : null,
                 })
               }
-            >
-              <option value="">{t('No sort')}</option>
-              {schema.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            />
             {sort && (
-              <select
-                className="prop-select"
+              <Segmented
+                ariaLabel={t('Sort direction')}
                 value={sort.dir}
-                onChange={(e) =>
-                  onChange({ sort: { ...sort, dir: e.target.value as Sort['dir'] } })
-                }
-              >
-                <option value="asc">{t('Ascending')}</option>
-                <option value="desc">{t('Descending')}</option>
-              </select>
+                options={[
+                  { value: 'asc', label: t('Ascending') },
+                  { value: 'desc', label: t('Descending') },
+                ]}
+                onChange={(v) => onChange({ sort: { ...sort, dir: v as Sort['dir'] } })}
+              />
             )}
           </div>
               </>
             )}
             {open === 'group' && (
               <div className="fs-row">
-                <select
-                  className="prop-select"
+                {/* A relation belongs here as much as a select does: "one
+                    column per system" is the same question as "one column per
+                    status", just answered by another database. */}
+                <Picker
+                  ariaLabel={t('Group by')}
+                  placeholder={t('Choose a property')}
                   value={view.groupBy ?? ''}
-                  onChange={(e) => onChange({ groupBy: e.target.value })}
-                >
-                  {/* A relation belongs here as much as a select does: "one
-                      column per system" is the same question as "one column per
-                      status", just answered by another database. */}
-                  {schema
-                    .filter(
-                      (p) =>
-                        p.type === 'select' || p.type === 'multiselect' || p.type === 'relation',
-                    )
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                </select>
+                  items={schema
+                    .filter((p) => p.type === 'select' || p.type === 'multiselect' || p.type === 'relation')
+                    .map((p) => ({ value: p.id, label: p.name, icon: propTypeIcon(p.type) }))}
+                  onChange={(v) => onChange({ groupBy: v })}
+                />
               </div>
             )}
           </div>

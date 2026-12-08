@@ -141,5 +141,15 @@
   "between {a} and {b}",
   "of {total}",
   "{name} by {prop}",
-  "{w} × {h}"
+  "{w} × {h}",
+  "Add filter",
+  "Moved to column {x}, row {y}",
+  "Search properties…",
+  "Set both the column and the row for this widget, or neither.",
+  "Size {w} × {h}",
+  "Sort by",
+  "Sort direction",
+  "The column must be between 0 and {max} for this width.",
+  "The row must be between 0 and {max}.",
+  "{pct} of all rows"
 ]

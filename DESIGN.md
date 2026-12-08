@@ -80,6 +80,69 @@ review switches from a two-column comparison to a single readable column.
   On narrow widths, the comparison `switcher` collapses to one column and
   returns scroll ownership to the bounded modal body.
 
+### Dashboard
+
+- **Atmosphere:** a calm reading surface for numbers. Widgets are quiet cards
+  on the page background; colour comes from the data (option colours, a muted
+  categorical palette), never from chrome. The accent (`--accent`) marks only the action
+  in reach (Done, the selected widget, the add tile on hover).
+- **Page frame:** a dashboard uses the wide page frame of a collection
+  (`page-head--db`): icon, title, the toolbar and the grid share one left edge
+  at 48px (16px under 640px). The toolbar sits directly under the title row,
+  8px above the grid — no floating button in a far corner.
+- **Grid:** rows, not free placement. Widgets flow in order; a row takes
+  widgets until their widths (1–12 columns) pass 12, then every widget in the
+  row grows to fill the full width and takes the row's tallest height. There
+  are no holes by construction. Row unit 72px, gap 12px. Under 720px every
+  widget is one full-width column at its own height; metrics stay compact.
+- **Cards:** `--card` background, 1px `--border`, radius 8px, padding 16px.
+  Head: title 13px/600 `--fg`, truncated, with a muted 12px caption below when
+  the widget has one. Body fills the rest.
+- **Metric:** the value in 32–40px tabular figures, `--fg`; under it one muted
+  12px line that says what is counted ("Status is not Done") or "of N" when a
+  filter narrows the total. Content sits at the top-left, not centred in
+  empty space.
+- **Charts:** bar charts turn horizontal when there are more than six bars or
+  a label would not fit its slot, so labels are never cut mid-word; empty
+  values can be hidden per widget, and a single "No value" bucket never
+  dominates silently. Axis ticks are whole numbers for counts. Gridlines
+  `--border`, labels 11–12px `--muted`.
+- **Table:** compact rows (32px), the title column takes up to 40%, every
+  cell truncates with the full text in a tooltip, the whole row opens the
+  page (hover `--hover`, keyboard Enter).
+- **Edit mode:** entered with Edit; the toolbar reads "Editing" with Done as
+  the primary action. The canvas shows a faint dot grid. A widget shows a
+  single ⋯ menu on hover (Edit, Duplicate, Delete); its head is the drag
+  handle (drop before/after another widget); a corner handle resizes in
+  whole columns and row units with a live outline. Clicking a widget opens
+  the panel. The last grid cell is a dashed "Add widget" tile. Keyboard: a
+  focused widget moves with Alt+←/→ and resizes with Shift+←/→/↑/↓; Enter
+  opens the panel; Delete asks before removing.
+- **Configuration panel:** a 400px panel on the right (full screen under
+  640px), not a modal, so the widget being edited stays visible, outlined in
+  accent, and redraws from real data as settings change (debounced 350ms).
+  Order follows the question a person asks: widget type (six icon tiles) →
+  title → "Data from" (searchable collection picker) → "Show" (Count rows, or
+  Sum/Average/Minimum/Maximum of a number property) → "Group by" (charts; a
+  date adds Day/Month/Year) or "Columns" (table: searchable multi-select,
+  drag to reorder) → "Filter" (the collection view's own filter control) →
+  "More options", collapsed (sort, limit, hide empty values, any-of groups).
+  Fields that do not apply are absent, not disabled. Sections are separated
+  by 16px; label 12px/600 `--muted`, control below at 4px. Footer is sticky:
+  Cancel restores the widget as it was, Done keeps it; Esc is Cancel.
+- **Pickers:** a button showing the current choice with its type icon; it
+  opens a popover with a search field and a list (icon, name, keyboard
+  up/down/Enter, Esc). Number inputs are text inputs with numeric input mode
+  so a scroll wheel never changes them.
+- **Empty state:** a short sentence plus up to four one-click suggestions built
+  from the workspace's collections ("Count Tasks", "Tasks by Status").
+- **States:** loading skeleton per widget, "No data", no access (text, not an
+  error colour), invalid configuration (in edit mode: "Finish setting up this
+  widget" with the panel one click away).
+- **Dark and narrow:** the same tokens; the dot grid, outlines and palette
+  are checked on `#191919`. At 375px the toolbar wraps under the title and
+  the panel becomes a full-screen sheet.
+
 ### Status badge
 
 - **Structure:** inline label with text and state colour.

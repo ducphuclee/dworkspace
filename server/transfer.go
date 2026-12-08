@@ -75,6 +75,8 @@ type transferPage struct {
 	// Only for type == "collection":
 	Schema json.RawMessage `json:"schema,omitempty"`
 	Views  json.RawMessage `json:"views,omitempty"`
+	// Only for type == "dashboard": its layout, widgets and variables.
+	Dashboard json.RawMessage `json:"dashboard,omitempty"`
 }
 
 // fileRefPattern finds upload references in content, props and covers.
@@ -107,8 +109,10 @@ func (s *Server) handleExportWorkspace(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.Query(`
 		SELECT p.id, p.parent_id, p.type, p.title, p.icon, p.cover, p.description,
 		       p.tags, p.props, p.content, p.position, p.visibility, p.is_template,
-		       p.created_at, p.updated_at, c.schema, c.views
+		       p.created_at, p.updated_at, c.schema, c.views,
+		       d.layout, d.widgets, d.variables, d.config_version
 		FROM pages p LEFT JOIN collections c ON c.page_id = p.id
+		LEFT JOIN dashboards d ON d.page_id = p.id
 		WHERE p.workspace_id = ? AND p.trashed_at IS NULL
 		ORDER BY p.position, p.created_at`, wsID)
 	if err != nil {
@@ -120,10 +124,13 @@ func (s *Server) handleExportWorkspace(w http.ResponseWriter, r *http.Request) {
 		var p transferPage
 		var tags, props, content []byte
 		var schema, views sql.Null[[]byte]
+		var dLayout, dWidgets, dVariables sql.Null[[]byte]
+		var dVersion sql.NullInt64
 		var isTemplate int
 		if err := rows.Scan(&p.ID, &p.ParentID, &p.Type, &p.Title, &p.Icon, &p.Cover,
 			&p.Description, &tags, &props, &content, &p.Position, &p.Visibility,
-			&isTemplate, &p.CreatedAt, &p.UpdatedAt, &schema, &views); err != nil {
+			&isTemplate, &p.CreatedAt, &p.UpdatedAt, &schema, &views,
+			&dLayout, &dWidgets, &dVariables, &dVersion); err != nil {
 			rows.Close()
 			httpError(w, 500, err.Error())
 			return
@@ -135,6 +142,31 @@ func (s *Server) handleExportWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 		if views.Valid {
 			p.Views = views.V
+		}
+		if p.Type == "dashboard" {
+			// A dashboard without a row gets the same defaults as a new one.
+			layout, widgets, variables := json.RawMessage(`{}`), json.RawMessage(`[]`), json.RawMessage(`{}`)
+			version := int64(dashboardConfigVersion)
+			if dLayout.Valid {
+				layout = dLayout.V
+			}
+			if dWidgets.Valid {
+				widgets = dWidgets.V
+			}
+			if dVariables.Valid {
+				variables = dVariables.V
+			}
+			if dVersion.Valid {
+				version = dVersion.Int64
+			}
+			if b, err := json.Marshal(struct {
+				Layout        json.RawMessage `json:"layout"`
+				Widgets       json.RawMessage `json:"widgets"`
+				Variables     json.RawMessage `json:"variables"`
+				ConfigVersion int64           `json:"configVersion"`
+			}{layout, widgets, variables, version}); err == nil {
+				p.Dashboard = b
+			}
 		}
 		scanned = append(scanned, p)
 	}
@@ -457,10 +489,7 @@ func (s *Server) importWorkspaceFS(u *user, fsys fs.FS, opt importOptions) (*imp
 			if p.ParentID != nil && idMap[*p.ParentID] != "" {
 				parent = idMap[*p.ParentID]
 			}
-			typ := p.Type
-			if typ == "" {
-				typ = "doc"
-			}
+			typ := normalizePageType(p.Type)
 			vis := p.Visibility
 			if vis != "private" {
 				vis = "workspace"
@@ -485,6 +514,41 @@ func (s *Server) importWorkspaceFS(u *user, fsys fs.FS, opt importOptions) (*imp
 			if typ == "collection" {
 				if _, err := tx.Exec(`INSERT INTO collections (page_id, schema, views) VALUES (?, ?, ?)`,
 					idMap[p.ID], defaultJSON(p.Schema, "[]"), defaultJSON(p.Views, "[]")); err != nil {
+					return nil, err
+				}
+			}
+			if typ == "dashboard" {
+				// Ids inside the config point at the new pages, like the content does.
+				type dashArchive struct {
+					Layout        json.RawMessage `json:"layout"`
+					Widgets       json.RawMessage `json:"widgets"`
+					Variables     json.RawMessage `json:"variables"`
+					ConfigVersion int             `json:"configVersion"`
+				}
+				var dash dashArchive
+				if len(p.Dashboard) > 0 {
+					if err := json.Unmarshal([]byte(remap.Replace(string(p.Dashboard))), &dash); err != nil {
+						dash = dashArchive{} // invalid: fall back to the defaults below
+					}
+				}
+				orDefault := func(raw json.RawMessage, def string) string {
+					if len(raw) == 0 || string(raw) == "null" {
+						return def
+					}
+					return string(raw)
+				}
+				// A tampered archive must not store widgets the dashboard cannot
+				// read back: GET would fail on them for good.
+				var parsed []dashboardWidget
+				if len(dash.Widgets) > 0 && json.Unmarshal(dash.Widgets, &parsed) != nil {
+					dash.Widgets = nil
+				}
+				version := dash.ConfigVersion
+				if version == 0 {
+					version = dashboardConfigVersion
+				}
+				if _, err := tx.Exec(`INSERT INTO dashboards (page_id, layout, widgets, variables, config_version, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+					idMap[p.ID], orDefault(dash.Layout, "{}"), orDefault(dash.Widgets, "[]"), orDefault(dash.Variables, "{}"), version, now()); err != nil {
 					return nil, err
 				}
 			}

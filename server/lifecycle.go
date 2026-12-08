@@ -120,6 +120,25 @@ func (s *Server) duplicatePage(rootID, userID string, fromTemplate, asTemplate b
 		crows.Close()
 	}
 
+	// Dashboard configs of the copied pages, drained before the inserts below
+	// (one DB connection).
+	type dashboardCopy struct {
+		layout, widgets, variables string
+		version                    int
+	}
+	dashboardRows := map[string]dashboardCopy{}
+	drows, err := s.db.Query(`SELECT page_id, layout, widgets, variables, config_version FROM dashboards WHERE page_id IN (`+placeholders(len(ids))+`)`, args...)
+	if err == nil {
+		for drows.Next() {
+			var pid string
+			var d dashboardCopy
+			if drows.Scan(&pid, &d.layout, &d.widgets, &d.variables, &d.version) == nil {
+				dashboardRows[pid] = d
+			}
+		}
+		drows.Close()
+	}
+
 	// Map old id → new id.
 	newID2 := map[string]string{}
 	for _, oldID := range order {
@@ -175,6 +194,14 @@ func (s *Server) duplicatePage(rootID, userID string, fromTemplate, asTemplate b
 		}
 		if sv, ok := collectionSchemas[oldID]; ok {
 			s.db.Exec(`INSERT INTO collections (page_id, schema, views) VALUES (?, ?, ?)`, nid, sv[0], sv[1])
+		}
+		// A dashboard copied together with its collection points at the copy;
+		// one copied alone keeps pointing at the original.
+		if dc, ok := dashboardRows[oldID]; ok {
+			if _, err := s.db.Exec(`INSERT INTO dashboards (page_id, layout, widgets, variables, config_version, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+				nid, dc.layout, remapDashboardWidgets(dc.widgets, newID2), dc.variables, dc.version, ts); err != nil {
+				return "", err
+			}
 		}
 		s.reindexPage(nid)
 	}

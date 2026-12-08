@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   useCreateBlockNote,
   SuggestionMenuController,
@@ -2607,6 +2607,33 @@ function BlockContent({
     scrollRef.current?.closest('.page-body')?.classList.toggle('is-dropping', dropping);
   }, [dropping]);
 
+  // BlockNote mounts `formattingToolbar` as a component TYPE, so its identity
+  // must stay stable: a fresh arrow on every render would unmount and remount the
+  // whole toolbar (detaching the comment button) on each parent render. The
+  // callbacks are read through a ref so the toolbar still calls the latest ones.
+  const latestCommentCallbacks = useRef({ onCommentSelection, onAddSectionComment });
+  latestCommentCallbacks.current = { onCommentSelection, onAddSectionComment };
+  const canAddSectionComment = !!onAddSectionComment;
+  const formattingToolbar = useCallback(
+    () => (
+      <InlineCommentToolbar
+        editor={editor}
+        provider={provider}
+        onSelect={(anchor, blockId) => latestCommentCallbacks.current.onCommentSelection(anchor, blockId)}
+        sectionButton={
+          <CommentFormattingToolbar
+            onAddSectionComment={
+              canAddSectionComment
+                ? (blockId, snippet) => latestCommentCallbacks.current.onAddSectionComment?.(blockId, snippet)
+                : undefined
+            }
+          />
+        }
+      />
+    ),
+    [editor, provider, canAddSectionComment],
+  );
+
   return (
     <div className="editor-scroll" ref={scrollRef} {...navItem('body', { keepTabOrder: true })}>
       {dropping && (
@@ -2637,7 +2664,7 @@ function BlockContent({
             getItems={getWikiItems}
           />
           <FormattingToolbarController
-            formattingToolbar={() => <InlineCommentToolbar editor={editor} provider={provider} onSelect={onCommentSelection} sectionButton={<CommentFormattingToolbar onAddSectionComment={onAddSectionComment} />} />}
+            formattingToolbar={formattingToolbar}
           />
         </BlockNoteView>
         <AutomaticSubpages editor={editor} />

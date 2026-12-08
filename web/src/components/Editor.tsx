@@ -2079,7 +2079,10 @@ function BlockContent({
         .listComments(pageId)
         .then((list) => {
           if (!alive) return;
-          const ids = new Set(list.filter((c) => !c.resolvedAt && c.blockId).map((c) => c.blockId));
+          // Only section comments mark the whole block. A comment anchored to a
+          // selection already has its own highlight inside the text, and this
+          // overlay would sit on top of it and swallow the click.
+          const ids = new Set(list.filter((c) => !c.resolvedAt && c.blockId && !c.anchor).map((c) => c.blockId));
           setCommentedBlocks(ids);
         })
         .catch(() => {});
@@ -2189,7 +2192,7 @@ function BlockContent({
         title: t('Diagram'),
         subtext: t('A flow chart written as text'),
         aliases: ['diagram', 'diagramm', 'mermaid', 'flow', 'flussdiagramm', 'graph'], // i18n-ok: search aliases, deliberately multi
-        group: 'Advanced',
+        group: editor.dictionary.slash_menu.table.group,
         icon: <Workflow size={18} />,
         onItemClick: () =>
           insertOrUpdateBlockForSlashMenu(editor, {
@@ -2201,7 +2204,7 @@ function BlockContent({
         title: t('Columns'),
         subtext: t('Two blocks side by side'),
         aliases: ['columns', 'spalten', 'nebeneinander'], // i18n-ok: search aliases, deliberately multi
-        group: 'Basic blocks',
+        group: editor.dictionary.slash_menu.paragraph.group,
         icon: <Columns2 size={18} />,
         // Inserted WITH its two children, because an empty columns block is a
         // control strip and nothing else — there would be no column to type in
@@ -2217,7 +2220,7 @@ function BlockContent({
         title: t('Callout'),
         subtext: t('A highlighted note with an emoji'),
         aliases: ['callout', 'hinweis', 'info', 'warnung'], // i18n-ok: search aliases, deliberately multilingual so a German user can type it
-        group: 'Basic blocks',
+        group: editor.dictionary.slash_menu.paragraph.group,
         icon: <span>💡</span>,
         onItemClick: () =>
           insertOrUpdateBlockForSlashMenu(editor, { type: 'callout' } as never),
@@ -2235,7 +2238,7 @@ function BlockContent({
         title: t('Embed a collection'),
         subtext: t('Show an existing collection inside the document'),
         aliases: ['datenbank', 'database', 'db', 'tabelle', 'board', 'kanban'], // i18n-ok: search aliases, deliberately multilingual so a German user can type it
-        group: 'Basic blocks',
+        group: editor.dictionary.slash_menu.paragraph.group,
         icon: <span>▦</span>,
         onItemClick: () =>
           insertOrUpdateBlockForSlashMenu(editor, { type: 'database' } as never),
@@ -2244,7 +2247,7 @@ function BlockContent({
         title: t('Embed a page'),
         subtext: t("Show another page's content here, read-only"),
         aliases: ['embed', 'einbetten', 'transclude', 'transklusion', 'include', 'nhung'], // i18n-ok: search aliases, deliberately multilingual so a German user can type it
-        group: 'Basic blocks',
+        group: editor.dictionary.slash_menu.paragraph.group,
         icon: <span>⧉</span>,
         onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: 'embed' } as never),
       },
@@ -2252,7 +2255,7 @@ function BlockContent({
         title: t('Table of contents'),
         subtext: t('Auto-generated list of every heading'),
         aliases: ['toc', 'inhalt', 'inhaltsverzeichnis', 'outline'], // i18n-ok: search aliases, deliberately multilingual so a German user can type it
-        group: 'Basic blocks',
+        group: editor.dictionary.slash_menu.paragraph.group,
         icon: <span>📑</span>,
         onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: 'toc' } as never),
       },
@@ -2268,7 +2271,7 @@ function BlockContent({
         title: t('Sub-pages'),
         subtext: t('List of pages below this one'),
         aliases: ['subpages', 'unterseiten', 'children', 'sub-pages'], // i18n-ok: search aliases, deliberately multilingual so a German user can type it
-        group: 'Basic blocks',
+        group: editor.dictionary.slash_menu.paragraph.group,
         icon: <span>📄</span>,
         onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: 'subpages' } as never),
       },
@@ -2280,6 +2283,18 @@ function BlockContent({
       ],
       query,
     );
+    // Exact title or alias first, then prefix, so "/page" picks "Page" over
+    // "Embed a page". Stable sort keeps the original order within a rank.
+    const q = query.trim().toLowerCase();
+    if (q) {
+      const rank = (item: (typeof matches)[number]) => {
+        const title = item.title.toLowerCase();
+        if (title === q || (item.aliases ?? []).some((a) => a.toLowerCase() === q)) return 0;
+        if (title.startsWith(q)) return 1;
+        return 2;
+      };
+      matches.sort((a, b) => rank(a) - rank(b));
+    }
     // The menu keys headings by group. Repeated, non-adjacent groups create
     // duplicate React keys and leave stale headings behind when filtering.
     // Keep each group contiguous, with the first occurrence defining its order.

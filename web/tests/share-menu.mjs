@@ -12,7 +12,9 @@ await withFixture(async ({ page, api, base, workspace }) => {
   const status = async (url) => (await fetch(url)).status;
 
   await page.goto(`${base}/p/${doc.id}`);
-  const globe = page.locator('.share-wrap .icon-btn').first();
+  // The topbar's .share-wrap also holds Notifications and More, so match the
+  // share button by its title ("Shared" once the page is public).
+  const globe = page.locator('.share-wrap .icon-btn:is([title^="Share to web"], [title="Shared"])');
   const menu = page.locator('.share-menu');
 
   // Opening the menu shows the state and publishes nothing.

@@ -3,6 +3,7 @@ import { createReactBlockSpec, useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/mantine';
 import { ExternalLink, FileText, Table2 } from 'lucide-react';
 import { api } from './api';
+import type { PageMeta } from './types';
 import {
   EMBED_MAX_DEPTH,
   EmbedDepthContext,
@@ -163,10 +164,44 @@ export const tocSpec = createReactBlockSpec(
 // permission-filtered page tree and navigation.
 function Subpages({ automatic = false }: { automatic?: boolean }) {
   const { pagesById, pageId, onNavigate, onOpenInNewTab } = useBlockCtx();
+  // The sidebar loads the tree lazily, so this page's children are usually not
+  // in pagesById. Ask the server for them directly and keep that list fresh.
+  const [fetched, setFetched] = useState<PageMeta[]>([]);
+  useEffect(() => {
+    if (!pageId) return;
+    let alive = true;
+    let timer = 0;
+    const load = () =>
+      api
+        .listPages({ parent: pageId })
+        .then((list) => {
+          if (alive) setFetched(list);
+        })
+        .catch(() => {});
+    load();
+    // The page event carries no detail, and one save can fire several of them,
+    // so wait a beat before refetching.
+    const onPages = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(load, 250);
+    };
+    window.addEventListener('dworkspace:pages', onPages);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      window.removeEventListener('dworkspace:pages', onPages);
+    };
+  }, [pageId]);
   if (!pageId) return null;
   const openers = { onNavigate, onOpenInNewTab };
-  const kids = [...pagesById.values()]
-    .filter((p) => p.parentId === pageId && !p.trashed)
+  // Merge by id. pagesById wins on a clash because it may be newer than the
+  // fetched copy. The parent check on fetched guards against a list from the
+  // previous page still being in state.
+  const byId = new Map<string, PageMeta>();
+  for (const p of fetched) if (p.parentId === pageId) byId.set(p.id, p);
+  for (const p of pagesById.values()) if (p.parentId === pageId) byId.set(p.id, p);
+  const kids = [...byId.values()]
+    .filter((p) => !p.trashed)
     .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   if (automatic && kids.length === 0) return null;
   return (

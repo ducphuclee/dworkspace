@@ -89,5 +89,6 @@
   "This widget has no usable ID. Remove it and add it again.",
   "This widget type does not exist.",
   "Two widgets share the same ID.",
-  "{aggregate} needs a number property."
+  "{aggregate} needs a number property.",
+  "Choose a value"
 ]

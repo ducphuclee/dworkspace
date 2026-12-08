@@ -73,6 +73,41 @@ try {
     check('niceMax: 250 stays 250', cd.niceMax(250), 250);
     check('niceMax: 251 rounds up to 500', cd.niceMax(251), 500);
 
+    // ---- axisTicks: evenly spaced nice ticks from 0 to a top >= the value ----
+    const ticksOf = (v, integer) => cd.axisTicks(v, integer).ticks.join(',');
+    check('axisTicks: zero gives [0, 1]', ticksOf(0, true), '0,1');
+    check('axisTicks: negative gives [0, 1]', ticksOf(-3, false), '0,1');
+    check('axisTicks: integer 1 gives [0, 1]', ticksOf(1, true), '0,1');
+    check('axisTicks: integer 3 gives 0..3', ticksOf(3, true), '0,1,2,3');
+    check('axisTicks: integer 7 gives steps of 2', ticksOf(7, true), '0,2,4,6,8');
+    check('axisTicks: integer 23 gives steps of 5', ticksOf(23, true), '0,5,10,15,20,25');
+    check('axisTicks: integer 180 gives steps of 50', ticksOf(180, true), '0,50,100,150,200');
+    check('axisTicks: 0.7 gives steps of 0.2', ticksOf(0.7, false), '0,0.2,0.4,0.6,0.8');
+    check('axisTicks: 18.5 gives steps of 5', ticksOf(18.5, false), '0,5,10,15,20');
+
+    // Every case: starts at 0, evenly spaced, last tick is the max and >= the
+    // value, 1 to 5 intervals, and whole numbers when integer is set.
+    const sweep = [0.05, 0.3, 0.7, 1, 1.5, 2, 3, 4, 6, 7, 9.9, 12, 18.5, 23, 99, 101, 180, 1234.5, 0.0007];
+    const bad = [];
+    for (const integer of [true, false]) {
+      for (const v of sweep) {
+        const { max, ticks } = cd.axisTicks(v, integer);
+        const step = ticks[1] - ticks[0];
+        const even = ticks.every((tk, k) => Math.abs(tk - k * step) <= 1e-9 * max);
+        const intervals = ticks.length - 1;
+        const ok =
+          ticks[0] === 0 &&
+          even &&
+          step > 0 &&
+          ticks[intervals] === max &&
+          max >= v &&
+          intervals >= 1 && intervals <= 5 &&
+          (!integer || (ticks.every(Number.isInteger) && step >= 1));
+        if (!ok) bad.push(`${v}/${integer}`);
+      }
+    }
+    check('axisTicks: every sweep case is evenly spaced from 0 past the value', bad.join(' '), '');
+
     // ---- arcPath: pie slices ----
     const largeFlag = (d) => {
       const m = d.match(/A[\d.]+ [\d.]+ 0 (\d) \d /);

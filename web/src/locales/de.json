@@ -1714,5 +1714,6 @@
   "This widget has no usable ID. Remove it and add it again.": "Dieses Widget hat keine verwendbare ID. Entferne es und füge es erneut hinzu.",
   "This widget type does not exist.": "Diesen Widget-Typ gibt es nicht.",
   "Two widgets share the same ID.": "Zwei Widgets haben dieselbe ID.",
-  "{aggregate} needs a number property.": "{aggregate} braucht eine Zahleneigenschaft."
+  "{aggregate} needs a number property.": "{aggregate} braucht eine Zahleneigenschaft.",
+  "Choose a value": "Wert wählen"
 }

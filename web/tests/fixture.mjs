@@ -25,19 +25,27 @@ export async function withFixture(test) {
   let server;
   let browser;
   try {
-    const binary = join(temp, process.platform === 'win32' ? 'salt.exe' : 'salt');
-    const build = spawnSync(process.env.GO_BINARY || 'go', ['build', '-o', binary, '.'], {
-      cwd: root, encoding: 'utf8',
-    });
-    assert.equal(build.status, 0, build.stderr || String(build.error || 'Build failed'));
+    // DWORKSPACE_TEST_BINARY: a binary somebody else built (the orchestrator
+    // builds it in its own container). Only that path is trusted; nothing is built.
+    let binary = process.env.DWORKSPACE_TEST_BINARY;
+    if (!binary) {
+      binary = join(temp, process.platform === 'win32' ? 'salt.exe' : 'salt');
+      const build = spawnSync(process.env.GO_BINARY || 'go', ['build', '-o', binary, '.'], {
+        cwd: root, encoding: 'utf8',
+      });
+      assert.equal(build.status, 0, build.stderr || String(build.error || 'Build failed'));
+    }
     const listener = createServer();
     listener.listen(0, '127.0.0.1');
     await once(listener, 'listening');
     const port = listener.address().port;
     await new Promise(resolve => listener.close(resolve));
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SALT_')));
+    // The server reads DWORKSPACE_DATA / DWORKSPACE_ADDR. Inherited DWORKSPACE_*
+    // and SALT_* values are dropped so none of them can point the server elsewhere.
+    const env = Object.fromEntries(Object.entries(process.env)
+      .filter(([key]) => !key.startsWith('DWORKSPACE_') && !key.startsWith('SALT_')));
     server = spawn(binary, [], {
-      env: { ...env, SALT_DATA: join(temp, 'data'), SALT_ADDR: `127.0.0.1:${port}` },
+      env: { ...env, DWORKSPACE_DATA: join(temp, 'data'), DWORKSPACE_ADDR: `127.0.0.1:${port}` },
       stdio: 'ignore',
     });
     const base = `http://127.0.0.1:${port}`;
@@ -95,7 +103,7 @@ export async function withFixture(test) {
     };
     // One fixture for every test here: the collection ones use its helpers,
     // the callout one only needs the API and a workspace to write into.
-    await test({ page, context, api, base, workspace, path, open, chip, field, read, assertRows, schema });
+    await test({ page, context, browser, api, base, workspace, path, open, chip, field, read, assertRows, schema });
   } finally {
     await browser?.close();
     if (server && server.exitCode === null) {

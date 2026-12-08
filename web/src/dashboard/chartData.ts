@@ -64,6 +64,30 @@ export function niceMax(max: number): number {
   return nice * exp;
 }
 
+/** Axis for a chart whose largest value is maxValue. Ticks start at 0 and are
+ *  evenly spaced by the smallest 1, 2, 2.5 or 5 times a power of ten that
+ *  reaches maxValue in at most five steps; the last tick is the axis top.
+ *  With integer=true the step is a whole number, so every tick is a whole
+ *  number. Zero or negative gives [0, 1]. */
+export function axisTicks(maxValue: number, integer: boolean): { max: number; ticks: number[] } {
+  if (!(maxValue > 0) || !Number.isFinite(maxValue)) return { max: 1, ticks: [0, 1] };
+  // Strips binary float noise such as 0.30000000000000004.
+  const clean = (x: number) => Number(x.toPrecision(12));
+  const first = Math.floor(Math.log10(maxValue)) - 1;
+  for (let e = first; e < first + 400; e++) {
+    for (const m of [1, 2, 2.5, 5]) {
+      const step = clean(m * Math.pow(10, e));
+      if (integer && (step < 1 || !Number.isInteger(step))) continue;
+      const n = Math.ceil(maxValue / step - 1e-9);
+      if (n >= 1 && n <= 5) {
+        const ticks = Array.from({ length: n + 1 }, (_, k) => clean(k * step));
+        return { max: ticks[n], ticks };
+      }
+    }
+  }
+  return { max: 1, ticks: [0, 1] };
+}
+
 /** SVG path for a pie slice from fraction `start` to `end` (0 = 12 o'clock,
  *  clockwise, 1 = a full turn). A full circle is drawn as two half arcs,
  *  because an arc whose start and end coincide draws nothing. */

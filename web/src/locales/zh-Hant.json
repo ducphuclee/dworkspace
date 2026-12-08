@@ -1270,5 +1270,6 @@
   "This widget has no usable ID. Remove it and add it again.": "此小工具沒有可用的 ID，請移除後重新新增。",
   "This widget type does not exist.": "此小工具類型不存在。",
   "Two widgets share the same ID.": "兩個小工具的 ID 相同。",
-  "{aggregate} needs a number property.": "{aggregate} 需要數字屬性。"
+  "{aggregate} needs a number property.": "{aggregate} 需要數字屬性。",
+  "Choose a value": "選擇一個值"
 }

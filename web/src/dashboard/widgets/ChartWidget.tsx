@@ -4,7 +4,7 @@ import type { DashboardWidget, PropDef, WidgetResult } from '../../types';
 import { t } from '../../i18n';
 import { formatNumber } from '../../format';
 import { WIDGETS } from '../widgetRegistry';
-import { arcPath, niceMax, toPoints } from '../chartData';
+import { arcPath, axisTicks, toPoints } from '../chartData';
 import type { ChartPoint } from '../chartData';
 
 // Used until the body has been measured, and whenever it measures empty.
@@ -53,13 +53,16 @@ interface Frame {
   ticks: { y: number; label: string }[];
 }
 
-/** Axis geometry for a bar or line chart: y ticks at 0, max/3, 2max/3, max. */
+/** Axis geometry for a bar or line chart. Ticks come from axisTicks; they are
+ *  whole numbers when every value is one. */
 function frame(values: number[], w: number, h: number): Frame {
-  const max = niceMax(Math.max(0, ...values));
+  const integer = values.every((v) => Number.isInteger(v));
+  const axis = axisTicks(Math.max(0, ...values), integer);
+  const max = axis.max;
   const plotH = Math.max(10, h - TOP - BOTTOM);
-  const ticks = [0, 1, 2, 3].map((k) => ({
-    y: TOP + plotH - (k / 3) * plotH,
-    label: formatNumber(max * (k / 3), { notation: 'compact', maximumFractionDigits: 1 }),
+  const ticks = axis.ticks.map((v) => ({
+    y: TOP + plotH - (v / max) * plotH,
+    label: formatNumber(v, { notation: 'compact', maximumFractionDigits: 1 }),
   }));
   const widest = Math.max(...ticks.map((tk) => tk.label.length));
   const left = Math.max(28, widest * TICK_CHARS + 10);

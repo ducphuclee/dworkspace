@@ -93,3 +93,12 @@ Signed-in connections covers ending an agent's sign-in from the interface
 Signed-in connections shows the client, its scope, its workspace and the
 address it was last used from, and ending it there (after a confirmation)
 leaves its access token and its refresh token useless.
+
+Dashboard coverage builds a collection with a status and a number property, then
+creates a dashboard from the sidebar and adds five widgets (metric with a filter,
+bar, pie, table, text) in edit mode. It checks the rendered numbers and legend,
+that the layout survives a reload, live updates without a reload, that a second
+member sees "No access" for the data widgets behind a private page while the text
+widget still shows, and the Markdown export. Set `DWORKSPACE_TEST_BINARY` to a
+prebuilt server binary to skip `go build`, and `SMOKE_DIR` to a directory to keep
+the screenshots `01-dashboard.png`, `02-live-update.png` and `03-no-access.png`.

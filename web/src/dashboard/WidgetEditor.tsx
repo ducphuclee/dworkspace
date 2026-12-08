@@ -165,10 +165,38 @@ function FilterRow({
   onChange: (p: Partial<Filter>) => void;
   onRemove: () => void;
 }) {
+  const prop = schema.find((p) => p.id === f.property);
+  // A select or checkbox property gets a choice of its values; the other
+  // types keep a free text box.
+  let valueControl: ReactNode;
+  if (prop?.type === 'select' || prop?.type === 'multiselect') {
+    valueControl = (
+      <select aria-label={t('Value')} value={f.value} onChange={(e) => onChange({ value: e.target.value })}>
+        <option value="">{t('Choose a value')}</option>
+        {(prop.options ?? []).map((o) => (
+          <option key={o.id} value={o.id}>{o.name}</option>
+        ))}
+      </select>
+    );
+  } else if (prop?.type === 'checkbox') {
+    valueControl = (
+      <select aria-label={t('Value')} value={f.value} onChange={(e) => onChange({ value: e.target.value })}>
+        <option value="">{t('Choose a value')}</option>
+        <option value="true">{t('Checked')}</option>
+        <option value="false">{t('Unchecked')}</option>
+      </select>
+    );
+  } else {
+    valueControl = (
+      <input type="text" aria-label={t('Value')} value={f.value} onChange={(e) => onChange({ value: e.target.value })} />
+    );
+  }
+  // A value from the old property means nothing for the new one, so choosing
+  // a property clears the value.
   return (
     <div className="dash-editor-row">
       <div className="dash-editor-field">
-        <select aria-label={t('Property')} value={f.property} onChange={(e) => onChange({ property: e.target.value })}>
+        <select aria-label={t('Property')} value={f.property} onChange={(e) => onChange({ property: e.target.value, value: '' })}>
           <option value="">{t('Choose a property')}</option>
           {schema.map((p) => (
             <option key={p.id} value={p.id}>{p.name || p.id}</option>
@@ -186,11 +214,7 @@ function FilterRow({
           ))}
         </select>
       </div>
-      {!NO_VALUE_OPS.includes(f.op ?? 'is') && (
-        <div className="dash-editor-field">
-          <input type="text" aria-label={t('Value')} value={f.value} onChange={(e) => onChange({ value: e.target.value })} />
-        </div>
-      )}
+      {!NO_VALUE_OPS.includes(f.op ?? 'is') && <div className="dash-editor-field">{valueControl}</div>}
       <button className="dash-icon-btn" title={removeLabel} aria-label={removeLabel} onClick={onRemove}>
         <Trash2 size={14} />
       </button>

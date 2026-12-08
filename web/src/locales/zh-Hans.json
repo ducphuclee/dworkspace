@@ -1270,5 +1270,6 @@
   "This widget has no usable ID. Remove it and add it again.": "此小组件没有可用的 ID，请移除后重新添加。",
   "This widget type does not exist.": "此小组件类型不存在。",
   "Two widgets share the same ID.": "两个小组件的 ID 相同。",
-  "{aggregate} needs a number property.": "{aggregate} 需要一个数字属性。"
+  "{aggregate} needs a number property.": "{aggregate} 需要一个数字属性。",
+  "Choose a value": "选择一个值"
 }

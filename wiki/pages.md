@@ -4,7 +4,8 @@ A page is the unit everything in dworkspace is made of. It carries a title, an
 optional icon and cover, an optional one-line description, tags, a body of
 blocks, and any number of pages filed underneath it. A collection (a database)
 is a page too, and so is every row inside one, which is why a row can have
-sub-pages, a cover and a comment thread like anything else. This page covers
+sub-pages, a cover and a comment thread like anything else. A dashboard is a page too, a grid of widgets computed from
+collections; see [Dashboards](dashboards.md). This page covers
 everything you can do to a page itself: making one, dressing it, filing it,
 linking it, attaching files to it, copying it, printing it. What goes *inside*
 the body is [Editor blocks](editor-blocks.md).

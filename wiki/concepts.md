@@ -194,6 +194,9 @@ optional description under the title, tags, a body of blocks, comments, a raw
 trail of notes, a version history, and (if it sits in a collection) property
 values.
 
+A page can also be a **dashboard**: a grid of widgets whose numbers are computed
+live from collections, and stores no copy of them. See [Dashboards](dashboards.md).
+
 Every page also has an **owner**: the account that created it. It decides
 private visibility. It is also what an account's deletion counts before it
 happens (the confirmation names how many pages that account owns in shared

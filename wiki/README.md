@@ -29,6 +29,7 @@ lying and `web/scripts/shoot-wiki.mjs` retakes them.
 | finding your way around | [The interface](interface.md) |
 | writing documents | [Pages](pages.md) → [Editor blocks](editor-blocks.md) |
 | building a database | [Collections](collections.md) → [Properties](properties.md) → [Views](views.md) |
+| showing numbers from a database | [Dashboards](dashboards.md) |
 | an AI agent, or connecting one | [Agents](agents.md) → [MCP tools](mcp-tools.md) |
 | running the server | [Self-hosting](self-hosting.md), [Administration](administration.md) |
 | setting up SSO, mail or a domain | [Single sign-on](sso.md), [Sending email](mail.md), [Reaching your instance](domain.md) |
@@ -54,6 +55,7 @@ lying and `web/scripts/shoot-wiki.mjs` retakes them.
 - [Collections](collections.md): a page whose children are its rows
 - [Properties](properties.md): all 13 types, each with its own section
 - [Views](views.md): `table`, `board`, `list`, `gallery`, `calendar`, `form`, `timeline`
+- [Dashboards](dashboards.md): a page of widgets, counts and charts computed live from collections
 - [Relations and rollups](relations-and-rollups.md): linking collections, and aggregating across the link
 - [Formulas](formulas.md): a property that computes instead of storing
 - [Forms](forms.md): collecting entries from people who have no account

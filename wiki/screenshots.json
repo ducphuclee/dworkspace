@@ -80,7 +80,7 @@
       ],
       "takenAt": {
         "web/src/components/Sidebar.tsx": "75f1e508b689",
-        "web/src/components/Editor.tsx": "be2577bcc664",
+        "web/src/components/Editor.tsx": "f796c0873812",
         "web/src/App.tsx": "8cbb0d69073d",
         "web/src/theme.css": "6a5de72d7e2c"
       }
@@ -141,7 +141,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/Editor.tsx": "be2577bcc664",
+        "web/src/components/Editor.tsx": "f796c0873812",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -210,7 +210,7 @@
       ],
       "takenAt": {
         "web/src/blocks.tsx": "8a1977ec47de",
-        "web/src/components/Editor.tsx": "be2577bcc664",
+        "web/src/components/Editor.tsx": "f796c0873812",
         "web/src/styles.css": "249e4bf0ca6b",
         "web/src/theme.css": "6a5de72d7e2c"
       }
@@ -291,7 +291,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/Editor.tsx": "be2577bcc664",
+        "web/src/components/Editor.tsx": "f796c0873812",
         "web/src/components/CommentsPanel.tsx": "9663413003a2",
         "web/src/components/InlineComments.tsx": "0238b90dd0fd",
         "web/src/theme.css": "6a5de72d7e2c"
@@ -391,7 +391,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/CollectionView.tsx": "e04f3fff344d",
+        "web/src/components/CollectionView.tsx": "3a5467481070",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -425,7 +425,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/CollectionView.tsx": "e04f3fff344d",
+        "web/src/components/CollectionView.tsx": "3a5467481070",
         "web/src/cardLayout.ts": "eb7f92584275",
         "web/src/theme.css": "6a5de72d7e2c"
       }
@@ -459,14 +459,14 @@
         }
       ],
       "takenAt": {
-        "web/src/components/CollectionView.tsx": "e04f3fff344d",
+        "web/src/components/CollectionView.tsx": "3a5467481070",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
     {
       "id": "dashboard",
       "page": "dashboards.md",
-      "caption": "A dashboard: two counts, a bar chart by status, a pie chart by area, the latest rows and a note — all computed live from one collection.",
+      "caption": "A dashboard: two counts, a bar chart by status, a donut chart by area and a table of the latest rows, all computed live from one collection.",
       "shows": [
         "web/src/dashboard/DashboardPage.tsx",
         "web/src/dashboard/dashboard.css",
@@ -491,9 +491,9 @@
         }
       ],
       "takenAt": {
-        "web/src/dashboard/DashboardPage.tsx": "e2d48cbb06df",
-        "web/src/dashboard/dashboard.css": "15dd568011ff",
-        "web/src/dashboard/widgets/ChartWidget.tsx": "ddcd1036e098",
+        "web/src/dashboard/DashboardPage.tsx": "72493e60a0ef",
+        "web/src/dashboard/dashboard.css": "12e8aca95659",
+        "web/src/dashboard/widgets/ChartWidget.tsx": "94a888a8c571",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -588,7 +588,7 @@
       ],
       "takenAt": {
         "server/public.go": "24552c8f8a79",
-        "web/src/components/Editor.tsx": "be2577bcc664",
+        "web/src/components/Editor.tsx": "f796c0873812",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },

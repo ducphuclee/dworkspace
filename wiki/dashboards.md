@@ -7,7 +7,7 @@ its configuration: which widgets, where they sit, and what each one asks. It
 never stores a copy of the data. Every number is computed when someone opens the
 page, for the person looking, and nothing is cached.
 
-![A dashboard: two counts, a bar chart by status, a pie chart by area, the latest rows and a note — all computed live from one collection.](img/dashboard.png)
+![A dashboard: two counts, a bar chart by status, a donut chart by area and a table of the latest rows, all computed live from one collection.](img/dashboard.png)
 
 ## Creating one
 
@@ -15,8 +15,14 @@ page, for the person looking, and nothing is cached.
 - The **＋** on a sidebar tree item offers **Page**, **Collection** or **Dashboard**.
   A dashboard made this way is filed as a sub-page of that item.
 
-A new dashboard has no widgets. It says *This dashboard has no widgets yet.* To
-someone who may edit it, there is also an **Add widget** button.
+A new dashboard has no widgets. It says *Show numbers from your collections
+here.* To someone who may edit it, the empty state also offers suggestions and
+an **Add widget** button. If the workspace has no collection yet, it says
+*Create a collection first, then add widgets that count and chart its rows.*
+
+The suggestions are one-click widgets built from the first two collections in
+the workspace: **Count** the collection's rows, and the collection **by** its
+first select property. Each is added and saved at once.
 
 ## Widgets
 
@@ -27,22 +33,26 @@ There are six widget types. Default sizes are in columns × rows.
 | `metric` | one number: the count of matching rows, or a sum, average, minimum or maximum | a source collection; a number property for anything but count | 3 × 2 |
 | `bar` | one bar per bucket | a source and a **group by** property | 6 × 4 |
 | `line` | the same buckets as `bar`, drawn as a line | a source and a **group by** property | 6 × 4 |
-| `pie` | one slice per bucket | a source and a **group by** property | 4 × 4 |
+| `pie` | one slice per bucket, drawn as a donut with a legend | a source and a **group by** property | 4 × 4 |
 | `table` | the first rows of the collection, with the columns you choose; clicking a row opens it | a source | 6 × 4 |
 | `text` | plain text you type into the widget | nothing; a text widget has no source | 4 × 2 |
 
 A widget's **title** defaults to its type's name (*Metric*, *Bar chart*,
 *Line chart*, *Pie chart*, *Table*, *Text*) when left empty.
 
-Charts show a few states in words rather than in pictures:
+Widgets show a few states in words rather than in pictures:
 
-- A bucket with no value is labelled *No value*. A checkbox bucket is *Yes* or *No*.
+- A bucket with no value is grey and labelled *No value*. A checkbox bucket is
+  *Yes* or *No*.
 - A chart with no buckets says *No data*. A table with no rows says *No data*.
 - A chart with more buckets than its limit says *Showing the first N*.
 - A metric whose aggregate has nothing to work on (an average over no numbers)
   shows **—**.
 - A metric that is not a count adds a caption with the number of rows it was
   computed from, for example *3 rows*.
+- A count with a filter adds *of N*, the number of rows in the collection without
+  that filter, and the filter itself in words, for example *of 42 · Status is not
+  Done*.
 
 ## Asking a collection
 
@@ -71,8 +81,8 @@ computed property cannot be grouped by (see below).
   value share the bucket *No value*.
 - **checkbox:** two buckets, *Yes* and *No*.
 - **date:** buckets by **day** (the default), **month** or **year**. The editor
-  shows *Group dates by* only when the group-by property is a date. A row with no
-  date is in the *No value* bucket.
+  shows *Day*, *Month* and *Year* only when the group-by property is a date. A row
+  with no date is in the *No value* bucket.
 - **multiselect and person:** a row is counted once in **each** value it holds,
   so the buckets can add up to more than the number of matching rows. A row whose
   list is empty is in no bucket at all.
@@ -82,25 +92,44 @@ computed property cannot be grouped by (see below).
 grouping defaults to *A → Z*, so the months run in order. Buckets with no value
 sort last when sorting by value.
 
+**Hide empty values** leaves the *No value* bucket out of a chart. It is applied
+before the limit, so the limit counts only real buckets. A chart you add from the
+editor starts with it on. A chart created through the API keeps it off unless
+`hideEmpty` is set.
+
 **Limit** is the number of buckets a chart shows. The default is 20 and the
 maximum is 50. When there are more, the chart says so.
+
+A chart lays its bars out **horizontally** when there are more than six, or when
+a label would not fit a vertical bar. Labels are then never cut mid-word. A pie
+legend shows each value and its share, for example *12 · 40%*.
 
 ### Filters
 
 A widget takes the same conditions as a [view](views.md#filters). The editor adds
 flat filters: each one is a property, a condition and a value, and every flat
 filter must match. The conditions the editor offers are *is*, *is not*,
-*contains*, *greater than*, *less than*, *is empty* and *is not empty*.
+*contains*, *greater than*, *less than*, *is empty* and *is not empty*. A select
+property offers its options as the value, and a checkbox offers *Checked* or
+*Unchecked*.
 
 Through the API a widget can also have **filter groups**. A row matches when it
 satisfies every condition in at least one group. Date conditions that name a
 relative day are resolved against the viewer's own day, when the query runs.
 
+The widget's settings, and the dashboard's export, state the filters in words
+with the names of the properties and collections, rather than with their ids.
+
 ### Table columns and sort
 
-A table widget shows the properties you pick under **Columns**. The editor does
-not offer a table sort. The API accepts `"<property id>:asc"` or
-`"<property id>:desc"`.
+A table widget shows the properties you pick under **Columns**, up to 12. Drag
+them to reorder. Search finds a property by name while you choose.
+
+A table can be sorted by one property, ascending or descending, from **More
+options**. Properties that are computed or linked cannot be sorted by: formula,
+rollup, relation, backrelation, checklist and last activity. Empty values sort
+last in both directions, as they do in collection views and `query_rows`. The
+API accepts `"<property id>:asc"` or `"<property id>:desc"`.
 
 ### Computed properties
 
@@ -122,7 +151,7 @@ shows. Each widget is computed with **the viewer's own permissions**:
   cannot tell a missing collection from one they may not read.
 
 **Editing** needs the same permission as writing to the page. A viewer sees the
-grid and no **Edit dashboard** button.
+grid and no **Edit** button.
 
 **Adding a source** needs the person saving to be able to read that collection.
 The editor offers only collections in the dashboard's own workspace that are not
@@ -133,32 +162,77 @@ put it there.
 
 ## Layout
 
-The grid has **12 columns** and rows of **80 px**, with 12 px gaps. Each widget
-spans its width in columns and its height in rows. Widgets are drawn in the order
-they are listed. A narrow widget can move up into a gap left beside a wider one.
+The grid has **12 columns** and rows of **72 px**, with 12 px gaps. Widgets flow
+in the order they are listed. A row takes widgets until their widths pass 12.
+Then every widget in that row grows to fill the full width, and the row takes
+the height of its tallest widget. Rows never leave holes.
 
-To change the layout, press **Edit dashboard**. Then, on each widget:
+### Editing the dashboard
 
-- **Move earlier** and **Move later** change its place in the order.
-- **Narrower** and **Wider** change its width, from 1 to 12 columns.
-- **Shorter** and **Taller** change its height, from 1 to 12 rows.
-- **Configure widget** opens the editor.
-- **Delete widget** asks *Delete this widget?* before it removes the widget.
+Press **Edit** in the toolbar, under the title. The toolbar then reads
+**Editing**, with a line that says *Drag a widget by its title to move it, drag
+its corner to resize.* and **Done** as the primary button. The canvas shows a
+faint dot grid.
 
-Changes save about 0.6 seconds after the last one. **Done** saves at once and
-reloads the dashboard as the server kept it.
+In edit mode, on each widget:
 
-The editor has these fields: **Title**, **Type**, **Text** (text widgets only),
-**Collection**, **Aggregate**, **Property**, **Group by**, **Group dates by**,
-**Sort**, **Limit**, **Columns** (table widgets only), **Filters**, **Width
-(columns)** and **Height (rows)**. **Save** stays disabled until the widget is
-complete, and the editor says what is missing. **Cancel** on a new widget
-discards it.
+- **Move:** drag it by its title. A line shows where it will land, before or after
+  another widget. Drop it to move it.
+- **Resize:** drag its bottom-right corner. The size shows as *columns × rows*
+  while you drag, in whole columns and rows, from 1 to 12 each.
+- **Options:** the **⋯** button on the widget, shown on hover, offers **Edit**,
+  **Duplicate** and **Delete**. Duplicate copies the widget, its title getting
+  *(copy)* after it. Delete asks *Delete this widget?* first.
+- **Settings:** clicking the widget, or choosing **Edit**, opens its panel (below).
 
-Below 720 px the grid has one column, and every widget takes the full width.
+The last cell is a dashed **Add widget** tile. It appends a Metric widget and
+opens its panel, where you can change the type.
 
-Text in a text widget is plain text. Line breaks are kept; no formatting is
-applied.
+A widget can also be used from the keyboard. Tab to a widget, then:
+
+| Key | Does |
+| --- | --- |
+| Alt + ← / → | moves the widget one place earlier or later |
+| Shift + ← / → / ↑ / ↓ | makes it narrower, wider, shorter or taller by one |
+| Enter | opens its panel |
+| Delete or Backspace | asks *Delete this widget?*, then removes it |
+
+Changes save about 0.6 seconds after the last one. **Done** saves anything still
+pending, then reloads the dashboard as the server kept it.
+
+Below 720 px the grid has one column, and every widget takes the full width at
+its own height. Dragging and resizing are off there, and the **Edit** button
+still opens the panel for each widget.
+
+### The widget panel
+
+A widget's settings open in a panel on the right, 400 px wide, or full screen
+below 640 px. It is not a modal, so the widget being edited stays on the page,
+outlined in accent. The widget redraws from real rows as you change a setting.
+
+The fields come in the order a person asks the question. Fields that do not apply
+to the type are not shown.
+
+1. **Type:** six icon tiles. Changing the type keeps the widget's collection.
+2. **Title**, or **Text** for a text widget. A text widget has no other fields.
+3. **Data from:** a searchable list of the workspace's collections.
+4. **Show:** *Count rows*, or *Sum of*, *Average of*, *Minimum of* or *Maximum of*
+   and a number property. Metrics and charts only.
+5. **Group by:** charts only. A date property adds *Day*, *Month* and *Year*.
+6. **Columns:** tables only.
+7. **Filter:** the same control as a collection view. A line says *All rows are
+   counted.* or *All rows are listed.* when there are none.
+8. **More options**, collapsed: **Sort**, **Hide empty values** (charts), **Limit**,
+   and **Any of these groups**. A table also has a **Direction** choice and a
+   sort by property.
+
+A new chart starts with empty values hidden. A problem line above the footer says
+what is missing, for example *Choose a property to group by.*, and **Done** stays
+disabled until it is fixed.
+
+**Cancel** restores the widget as it was when the panel opened. **Done** keeps
+the changes. **Esc** is Cancel, unless a picker is open, in which case Esc closes
+the picker only.
 
 ## Live updates
 
@@ -177,6 +251,17 @@ A dashboard keeps its numbers current without a reload.
 While a widget recomputes, its previous number stays on screen. A failed query
 shows *Could not load.* in that widget only.
 
+## Tables on a dashboard
+
+A table widget is a compact list: rows 32 px high, the title column taking up to
+40% of the width, and the other columns sharing the rest. Dates are shown as
+days. Each cell is cut short with its full text in a tooltip. The footer says how
+many rows are shown out of the total, for example *10 of 42*.
+
+Outside edit mode, the whole row opens its page. It is also reached with Tab and
+opened with Enter. In edit mode, rows are plain text, so a click selects the
+widget instead.
+
 ## Copying, templates, export and trash
 
 **Duplicate** copies a dashboard with its configuration. If the collection a
@@ -188,6 +273,9 @@ API's duplicate call go through the same copy.
 layout, widgets, variables and configuration version. On import, a widget's
 source is re-pointed at the imported collection. A source that is not in the
 archive shows *No access to this data, or it no longer exists.* for that widget.
+The dashboard can also be written out as readable Markdown: each widget with its
+query in words, such as *Filters, all of: Status is not Done*, and the answer
+computed at the time.
 
 **Blueprints** keep only databases, with their schemas and views. Rows and
 documents are dropped, and so are dashboards. A blueprint does not carry a
@@ -237,6 +325,10 @@ message when a widget breaks a rule above. It answers `400` with the code
 `dashboard_source` when a new source is not readable by the saver. Each save
 is written to the audit log under the action update_dashboard.
 
+A chart widget's query can set `hideEmpty` to leave the *No value* bucket out, as
+described under [Group by](#group-by). A table's `sort` is `"<property id>:asc"`
+or `"<property id>:desc"`.
+
 `POST .../query` takes the widgets in the body, so the editor can compute widgets
 that are not saved yet. Each source is still checked against the caller's own
 permission. A widget that is invalid gets an error result, and the others still
@@ -245,7 +337,7 @@ and each result has a `kind`:
 
 | `kind` | Fields | Meaning |
 | --- | --- | --- |
-| `value` | `value`, `count` | a metric. `value` is absent when there is nothing to aggregate. |
+| `value` | `value`, `count`, and `of` when a filter is set | a metric. `value` is absent when there is nothing to aggregate. `of` is the number of rows in the source without the filters. |
 | `groups` | `groups`, `count`, `truncated` | a bar, line or pie. Each group has `key`, `value` and `count`. |
 | `rows` | `rows`, `total` | a table. Rows are shaped as in a view. |
 | `error` | `error`, and `message` for `invalid` | `error` is `unavailable`, `invalid`, `timeout` or `failed` |

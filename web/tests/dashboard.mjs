@@ -46,85 +46,124 @@ await withFixture(async ({ page, api, base, workspace, browser, context }) => {
   await page.reload();
   await page.locator('.dash').waitFor();
 
-  // c. Empty state, then build five widgets in edit mode.
-  await page.getByText('This dashboard has no widgets yet.', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Edit dashboard', exact: true }).click();
+  // c. Empty state. A suggestion adds its widget at once and opens edit mode.
+  await page.locator('.dash-empty-state').waitFor();
+  await page.getByText('Show numbers from your collections here.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Count Delivery tasks', exact: true }).waitFor();
+  await shot(page, '00-empty.png');
+  await page.getByRole('button', { name: 'Count Delivery tasks', exact: true }).click();
+  const suggestion = page.locator('.dash-widget').filter({
+    has: page.locator('.dash-metric-value', { hasText: /^3$/ }),
+  });
+  await eventually(async () => (await suggestion.count()) === 1);
 
-  // Opens the editor from the toolbar's Add widget menu and saves it.
-  const addWidget = async (menuName, fill) => {
-    await page.getByRole('button', { name: 'Add widget', exact: true }).click();
-    await page.locator('.add-menu').getByRole('button', { name: menuName, exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Edit widget' });
-    await dialog.waitFor();
-    await fill(dialog);
-    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-    await dialog.waitFor({ state: 'hidden' });
+  // Each widget is added from the add tile: the panel opens as "New widget",
+  // the type is picked, the fields are filled, and Done closes the panel.
+  const addPanelWidget = async (type, fill) => {
+    await page.locator('.dash-add-tile').click();
+    const panel = page.getByRole('dialog', { name: 'New widget', exact: true });
+    await panel.waitFor();
+    await panel.getByRole('button', { name: type, exact: true }).click();
+    await fill(panel);
+    await panel.locator('.dash-panel-foot').getByRole('button', { name: 'Done', exact: true }).click();
+    await panel.waitFor({ state: 'hidden' });
   };
-  const pickSource = async (dialog, title) => {
-    await dialog.locator('#dash-widget-title').fill(title);
-    await dialog.locator('#dash-widget-source').selectOption({ label: 'Delivery tasks' });
+  const pickSource = async (panel) => {
+    await panel.getByRole('button', { name: 'Data from', exact: true }).click();
+    await page.locator('.dpick-search').fill('Delivery tasks');
+    await page.getByRole('option', { name: 'Delivery tasks', exact: true }).click();
   };
-  // Schema loads after the source is chosen; the group-by options are the signal.
-  const waitForStatus = (dialog) => dialog.locator('option', { hasText: 'Status' }).first().waitFor({ state: 'attached' });
+  const pickGroup = async (panel) => {
+    await panel.getByRole('button', { name: 'Group by', exact: true }).click();
+    await page.getByRole('option', { name: 'Status', exact: true }).click();
+  };
 
-  await addWidget('Metric', async (dialog) => {
-    await pickSource(dialog, 'Open tasks');
-    await dialog.getByRole('button', { name: 'Add filter', exact: true }).click();
-    const row = dialog.locator('.dash-editor-row').first();
-    await row.locator('select[aria-label="Property"] option', { hasText: 'Status' }).waitFor({ state: 'attached' });
-    await row.getByRole('combobox', { name: 'Property', exact: true }).selectOption('status');
-    await row.getByRole('combobox', { name: 'Condition', exact: true }).selectOption('is_not');
-    await row.getByRole('combobox', { name: 'Value', exact: true }).selectOption({ label: 'Done' });
+  await addPanelWidget('Metric', async (panel) => {
+    await panel.locator('#dash-panel-title').fill('Open tasks');
+    await pickSource(panel);
+    await panel.getByRole('button', { name: 'Filter', exact: true }).click();
+    const pop = page.locator('.fs-popover');
+    await pop.locator('.fs-add option', { hasText: 'Status' }).waitFor({ state: 'attached' });
+    await pop.locator('.fs-add').selectOption({ label: 'Status' });
+    const row = pop.locator('.fs-filter').first();
+    await row.locator('.fs-op').selectOption('is_not');
+    await row.locator('.fs-check', { hasText: 'Done' }).click();
+    await page.locator('.fs-backdrop').click();
+    await pop.waitFor({ state: 'hidden' });
   });
-  await addWidget('Bar chart', async (dialog) => {
-    await pickSource(dialog, 'Tasks by status');
-    await waitForStatus(dialog);
-    await dialog.locator('#dash-widget-group').selectOption({ label: 'Status' });
+  await addPanelWidget('Bar chart', async (panel) => {
+    await panel.locator('#dash-panel-title').fill('Tasks by status');
+    await pickSource(panel);
+    await pickGroup(panel);
+    await shot(page, '04-panel.png');
   });
-  await addWidget('Pie chart', async (dialog) => {
-    await pickSource(dialog, 'Status mix');
-    await waitForStatus(dialog);
-    await dialog.locator('#dash-widget-group').selectOption({ label: 'Status' });
+  await addPanelWidget('Pie chart', async (panel) => {
+    await panel.locator('#dash-panel-title').fill('Status mix');
+    await pickSource(panel);
+    await pickGroup(panel);
   });
-  await addWidget('Table', async (dialog) => {
-    await pickSource(dialog, 'Tasks');
-    await dialog.getByRole('checkbox', { name: 'Status', exact: true }).waitFor();
-    await dialog.getByRole('checkbox', { name: 'Status', exact: true }).check();
-    await dialog.getByRole('checkbox', { name: 'Points', exact: true }).check();
+  await addPanelWidget('Table', async (panel) => {
+    await panel.locator('#dash-panel-title').fill('Tasks');
+    await pickSource(panel);
+    for (const column of ['Status', 'Points']) {
+      await panel.getByRole('button', { name: 'Add column', exact: true }).click();
+      await page.getByRole('option', { name: column, exact: true }).click();
+    }
   });
-  await addWidget('Text', async (dialog) => {
-    await dialog.locator('#dash-widget-title').fill('Note');
-    await dialog.locator('#dash-widget-text').fill('Reviewed every Monday.');
+  await addPanelWidget('Text', async (panel) => {
+    await panel.locator('#dash-panel-title').fill('Note');
+    await panel.locator('#dash-panel-text').fill('Reviewed every Monday.');
   });
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+
+  // The suggestion's metric is not one of the five: delete it from its menu.
+  await suggestion.getByRole('button', { name: 'Widget options', exact: true }).click();
+  await page.locator('.dash-menu').getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.locator('.confirm-dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  await eventually(async () => (await suggestion.count()) === 0);
+  await eventually(async () => (await page.locator('.dash-widget').count()) === 5);
+
+  await page.locator('.dash-toolbar').getByRole('button', { name: 'Done', exact: true }).click();
+  await page.locator('.dash-toolbar').getByRole('button', { name: 'Edit', exact: true }).waitFor();
 
   // d. Checks on the rendered dashboard.
   const card = (title) => page.locator('.dash-widget').filter({ has: page.getByText(title, { exact: true }) });
   const metricText = async (title) =>
-    (await card(title).locator('.dash-metric').textContent({ timeout: 1000 }).catch(() => '')).trim();
+    (await card(title).locator('.dash-metric-value').textContent({ timeout: 1000 }).catch(() => '')).trim();
+  const tableTitles = async () =>
+    (await card('Tasks').locator('tr.dash-table-row td:first-child .dash-cell').allTextContents()).map((s) => s.trim());
 
-  await eventually(async () => await page.locator('.dash-widget').count() === 5);
-  await eventually(async () => await metricText('Open tasks') === '2');
+  await eventually(async () => (await page.locator('.dash-widget').count()) === 5);
+  await eventually(async () => (await metricText('Open tasks')) === '2');
+  const openSub = (await card('Open tasks').locator('.dash-metric-sub').textContent()).trim();
+  assert.ok(openSub.includes('of 3'), `sub text "${openSub}" should say "of 3"`);
+  assert.ok(openSub.includes('Status is not Done'), `sub text "${openSub}" should name the filter`);
   await eventually(async () => (await card('Status mix').locator('.dash-legend-label').count()) === 3);
   const legend = (await card('Status mix').locator('.dash-legend-label').allTextContents()).map((s) => s.trim());
   assert.deepEqual(legend.sort(), ['Doing', 'Done', 'To do']);
-  await eventually(async () => (await card('Tasks').locator('.dash-table-link').count()) === 3);
-  const tableRows = (await card('Tasks').locator('.dash-table-link').allTextContents()).map((s) => s.trim());
-  assert.deepEqual(tableRows.sort(), ['Task A', 'Task B', 'Task C']);
+  await eventually(async () => (await card('Tasks').locator('tr.dash-table-row').count()) === 3);
+  assert.deepEqual((await tableTitles()).sort(), ['Task A', 'Task B', 'Task C']);
   await shot(page, '01-dashboard.png');
+
+  // Clicking a table row opens that row's page; going back returns here.
+  await card('Tasks').locator('tr.dash-table-row', { hasText: 'Task C' }).click();
+  await page.waitForURL((url) => url.href.includes(taskC.id));
+  await page.goBack();
+  await page.locator('.dash').waitFor();
+  assert.ok(page.url().includes(dashboardId), 'back on the dashboard');
+  await eventually(async () => (await page.locator('.dash-widget').count()) === 5);
 
   // The layout and widgets were saved; a reload shows the same thing.
   await eventually(async () => (await api('GET', `/api/dashboards/${dashboardId}`)).widgets.length === 5);
   await page.reload();
-  await eventually(async () => await page.locator('.dash-widget').count() === 5);
-  await eventually(async () => await metricText('Open tasks') === '2');
+  await eventually(async () => (await page.locator('.dash-widget').count()) === 5);
+  await eventually(async () => (await metricText('Open tasks')) === '2');
   assert.equal((await api('GET', `/api/dashboards/${dashboardId}`)).widgets.length, 5);
 
   // e. Realtime: a new row and a changed row show up without a reload.
   await api('POST', '/api/pages', { parentId: collection.id, title: 'Task D', props: { status: 'todo', points: 2 } });
   await api('PATCH', `/api/pages/${taskC.id}`, { props: { status: 'todo', points: 8 } });
-  await eventually(async () => await metricText('Open tasks') === '4');
-  await eventually(async () => (await card('Tasks').locator('.dash-table-link', { hasText: 'Task D' }).count()) === 1);
+  await eventually(async () => (await metricText('Open tasks')) === '4');
+  await eventually(async () => (await card('Tasks').locator('tr.dash-table-row', { hasText: 'Task D' }).count()) === 1);
   await shot(page, '02-live-update.png');
 
   // f. A second member, and a private page above the collection.
@@ -170,5 +209,5 @@ await withFixture(async ({ page, api, base, workspace, browser, context }) => {
   assert.ok(markdown.includes('Delivery dashboard'), 'export names the dashboard');
   assert.ok(markdown.includes('Delivery tasks'), 'export names the source collection');
 
-  console.log('Dashboard: create from the sidebar, five widget types, persistence, live updates, no-access for a member, and Markdown export.');
+  console.log('Dashboard: create from the sidebar, a suggestion, the panel for five widget types, persistence, table navigation, live updates, no-access for a member, and Markdown export.');
 });

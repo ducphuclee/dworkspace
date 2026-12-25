@@ -80,8 +80,8 @@
       ],
       "takenAt": {
         "web/src/components/Sidebar.tsx": "75f1e508b689",
-        "web/src/components/Editor.tsx": "d445ab208ba3",
-        "web/src/App.tsx": "8cbb0d69073d",
+        "web/src/components/Editor.tsx": "9e62293f259d",
+        "web/src/App.tsx": "717e35409263",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -141,7 +141,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/Editor.tsx": "d445ab208ba3",
+        "web/src/components/Editor.tsx": "9e62293f259d",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -210,7 +210,7 @@
       ],
       "takenAt": {
         "web/src/blocks.tsx": "f1ca8d4d2233",
-        "web/src/components/Editor.tsx": "d445ab208ba3",
+        "web/src/components/Editor.tsx": "9e62293f259d",
         "web/src/styles.css": "249e4bf0ca6b",
         "web/src/theme.css": "6a5de72d7e2c"
       }
@@ -291,7 +291,7 @@
         }
       ],
       "takenAt": {
-        "web/src/components/Editor.tsx": "d445ab208ba3",
+        "web/src/components/Editor.tsx": "9e62293f259d",
         "web/src/components/CommentsPanel.tsx": "9663413003a2",
         "web/src/components/InlineComments.tsx": "0238b90dd0fd",
         "web/src/theme.css": "6a5de72d7e2c"
@@ -588,7 +588,7 @@
       ],
       "takenAt": {
         "server/public.go": "24552c8f8a79",
-        "web/src/components/Editor.tsx": "d445ab208ba3",
+        "web/src/components/Editor.tsx": "9e62293f259d",
         "web/src/theme.css": "6a5de72d7e2c"
       }
     },
@@ -717,7 +717,7 @@
       ],
       "takenAt": {
         "web/src/components/AgentConnect.tsx": "ab8005554d6f",
-        "server/mcp.go": "522c370ac04e",
+        "server/mcp.go": "a31144d7a45c",
         "web/src/theme.css": "6a5de72d7e2c"
       },
       "element": ".dialog"
@@ -1087,7 +1087,7 @@
         }
       ],
       "takenAt": {
-        "server/audit.go": "3f45a47f7a63",
+        "server/audit.go": "4148b3c254eb",
         "web/src/theme.css": "6a5de72d7e2c"
       },
       "element": ".dialog"

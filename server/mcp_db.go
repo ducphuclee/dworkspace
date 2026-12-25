@@ -32,10 +32,19 @@ func (s *Server) mcpGetSchema(pageID string) (string, error) {
 // compact JSON including computed rollup/formula values. flat and groups
 // combine as in collectionRowsQuery: "this AND (that OR those)". today is the
 // viewer's day for relative date words; zero falls back to the server's day.
-func (s *Server) mcpQueryRows(u *user, pageID string, flat []rowFilter, groups [][]rowFilter, sort string, limit, offset int, today time.Time) (string, error) {
+//
+// fields, when given, narrows each row to id, title and the properties named
+// (ids, or names); see projectRows. An answer still too large to read is cut
+// at queryRowsMaxChars — see fitQueryAnswer.
+func (s *Server) mcpQueryRows(u *user, pageID string, flat []rowFilter, groups [][]rowFilter, sort string, limit, offset int, today time.Time, fields []string) (string, error) {
 	var isCollection int
 	if s.db.QueryRow(`SELECT COUNT(*) FROM collections WHERE page_id = ?`, pageID).Scan(&isCollection); isCollection == 0 {
 		return "", fmt.Errorf("page %q is not a database", pageID)
+	}
+	// Resolved before the query, so a typo is refused without reading a row.
+	keep, err := s.resolveRowFields(pageID, fields)
+	if err != nil {
+		return "", err
 	}
 	if limit <= 0 || limit > 500 {
 		limit = 50
@@ -55,7 +64,10 @@ func (s *Server) mcpQueryRows(u *user, pageID string, flat []rowFilter, groups [
 	if err != nil {
 		return "", err
 	}
-	out, err := json.Marshal(map[string]any{"rows": rows, "total": total, "offset": offset, "limit": limit})
+	if keep != nil {
+		rows = projectRows(rows, keep)
+	}
+	out, err := fitQueryAnswer(rows, total, offset, limit)
 	if err != nil {
 		return "", err
 	}

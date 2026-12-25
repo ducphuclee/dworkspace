@@ -999,6 +999,7 @@ properties to add/change or remove_properties`; `unknown property type "x"`;
 | `sort` | string | no |
 | `limit` | integer | no |
 | `offset` | integer | no |
+| `fields` | array of strings | no |
 
 Each filter is `{property, op, value}`, all ANDed together. `property` is a
 property id from `get_collection`; **the row title is not a property**, so
@@ -1047,12 +1048,25 @@ spelling before the data, and check the ids with `get_collection`.
 
 Returns `{rows, total, offset, limit}`. Each row carries `id`, `title`, `icon`,
 `cover`, `position`, `props` and `tags`, with rollups, formulas and
-backrelations already computed. `total` is the count **after** filtering, so
-paging is honest. Other people's private rows are excluded from both the rows
-and the total, unless you are an **admin of the workspace**, who sees them all,
-the same rule the rest of the product applies.
+backrelations already computed. The page body is never included. `total` is the
+count **after** filtering, so paging is honest. Other people's private rows are
+excluded from both the rows and the total, unless you are an **admin of the
+workspace**, who sees them all, the same rule the rest of the product applies.
 
-Errors: `page "…" is not a database`.
+**Ask for the columns you need.** `fields` narrows every row to `id`, `title`
+and the properties named, by id from `get_collection` (a property's name works
+too). `icon`, `cover`, `tags` and `position` come along only when named. A wide
+database at `limit: 500` runs to hundreds of thousands of characters, more than
+an agent can take in one result; `"fields": ["status", "jira"]` brings the same
+500 rows down to a few tens of thousands. A field that is neither a property nor
+one of those keys is refused, naming the properties there are.
+
+**A result too large to read is cut.** Over ~60,000 characters the answer keeps
+the rows from the front that fit and adds `"truncated": true`, `returned` (how
+many rows are in it), `next_offset` (where to continue) and a `warning` saying
+so. Ask again with `fields`, or with `offset` set to `next_offset`.
+
+Errors: `page "…" is not a database`; `unknown field "…"`.
 
 ### create_rows
 

@@ -3,6 +3,8 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -110,6 +112,58 @@ type pageSection struct {
 	// Chars is the size of this section rendered, so the outline can say what a
 	// read would cost before the agent commits to it.
 	Chars int
+	// Num is the section's number in the outline (#1, #2, …), counting headed
+	// sections in document order; 0 for the opening before the first heading.
+	// Ord and Dups tell a path that occurs more than once apart: this is the
+	// Ord-th of Dups sections with the same path. A page with "Thông tin Jira ›
+	// Requirements" twice used to offer two identical paths and no way to pick
+	// either (Stockbook, 25/12).
+	Num, Ord, Dups int
+}
+
+// label is the path as the outline and the errors write it: the plain path,
+// or the path with its ordinal when the same path occurs more than once.
+func (s pageSection) label() string {
+	if s.Dups > 1 {
+		return fmt.Sprintf("%s [%d]", s.Path, s.Ord)
+	}
+	return s.Path
+}
+
+// lastHeading is the section's own heading, without the path above it.
+func (s pageSection) lastHeading() string {
+	name := s.Path
+	if i := strings.LastIndex(name, headingSep); i >= 0 {
+		name = name[i+len(headingSep):]
+	}
+	return name
+}
+
+// ref is how a section is named in a refusal: its number and its label, both
+// of which section accepts.
+func (s pageSection) ref() string {
+	return fmt.Sprintf("#%d %q", s.Num, s.label())
+}
+
+// numberSections fills in Num, Ord and Dups.
+func numberSections(secs []pageSection) {
+	count := map[string]int{}
+	for _, s := range secs {
+		if s.Path != "" {
+			count[strings.ToLower(s.Path)]++
+		}
+	}
+	seen := map[string]int{}
+	n := 0
+	for i := range secs {
+		if secs[i].Path == "" {
+			continue
+		}
+		n++
+		k := strings.ToLower(secs[i].Path)
+		seen[k]++
+		secs[i].Num, secs[i].Ord, secs[i].Dups = n, seen[k], count[k]
+	}
 }
 
 // sectionsOf cuts a page into its headed sections.
@@ -178,6 +232,7 @@ func sectionsOf(content []byte) []pageSection {
 		cur = pageSection{Path: strings.Join(trail, headingSep), Level: level, Blocks: []mdBlock{blk}}
 	}
 	push()
+	numberSections(out)
 	return out
 }
 
@@ -207,15 +262,17 @@ func outlineOf(title string, secs []pageSection) string {
 			continue
 		}
 		// The LAST heading is the one being listed; the path above it is already
-		// visible from the indentation.
-		name := s.Path
-		if i := strings.LastIndex(name, headingSep); i >= 0 {
-			name = name[i+len(headingSep):]
+		// visible from the indentation. A repeated path carries its ordinal, and
+		// every entry its number, so each one can be asked for.
+		name := s.lastHeading()
+		if s.Dups > 1 {
+			name = fmt.Sprintf("%s [%d]", name, s.Ord)
 		}
-		fmt.Fprintf(&b, "%s- %s — %s\n", strings.Repeat("  ", s.Level-1), name, approxSize(s.Chars))
+		fmt.Fprintf(&b, "%s- %s — %s — #%d\n", strings.Repeat("  ", s.Level-1), name, approxSize(s.Chars), s.Num)
 	}
-	b.WriteString("\nRead one with get_page(page_id, section: \"…\"), naming the full path as it is " +
-		"written above, e.g. \"" + exampleSectionPath(secs) + "\". " +
+	b.WriteString("\nRead one with get_page(page_id, section: \"…\"), naming its number as listed " +
+		"(e.g. \"#1\") or its full path, e.g. \"" + exampleSectionPath(secs) + "\". " +
+		"A path that occurs more than once takes its [n], e.g. \"… [2]\". " +
 		"Pass section: \"*\" to read the whole page anyway.\n")
 	return b.String()
 }
@@ -312,20 +369,43 @@ func approxSize(n int) string {
 // a unique match on the last heading alone is accepted too. Ambiguity is
 // refused rather than guessed: two sections called "Overview" in one document
 // is exactly the situation where picking one silently is worst.
+//
+// Every section can also be named by its number from the outline ("#5"), and a
+// path or a heading that occurs more than once by its ordinal
+// ("Thông tin Jira › Requirements [2]", "Requirements [2]"). Without those, a
+// page with the same path twice could not be read section by section at all:
+// the refusal listed two identical paths, and the full path silently gave the
+// first. What the agent says is tried in this order: a path, a path with its
+// ordinal, a last heading, a last heading with its ordinal, a number — so a
+// heading that is itself called "1" is still that heading, and "#1" is always
+// the first section.
 func findSection(secs []pageSection, want string) (pageSection, error) {
 	want = strings.TrimSpace(want)
+	var headed []pageSection
 	for _, s := range secs {
-		if strings.EqualFold(s.Path, want) {
-			return s, nil
+		if s.Path != "" {
+			headed = append(headed, s)
 		}
 	}
-	var hits []pageSection
-	for _, s := range secs {
-		name := s.Path
-		if i := strings.LastIndex(name, headingSep); i >= 0 {
-			name = name[i+len(headingSep):]
+	if len(headed) == 0 {
+		return pageSection{}, fmt.Errorf("this page has no headings, so it has no sections to ask for — read it without section")
+	}
+	refs := func(list []pageSection) string {
+		out := make([]string, len(list))
+		for i, s := range list {
+			out[i] = s.ref()
 		}
-		if strings.EqualFold(name, want) {
+		return strings.Join(out, ", ")
+	}
+	ambiguous := func(list []pageSection) error {
+		return fmt.Errorf("%q names %d sections on this page — say which by its number or by the path with its [n]: %s",
+			want, len(list), refs(list))
+	}
+
+	// A path, said exactly.
+	var hits []pageSection
+	for _, s := range headed {
+		if strings.EqualFold(s.Path, want) {
 			hits = append(hits, s)
 		}
 	}
@@ -333,21 +413,51 @@ func findSection(secs []pageSection, want string) (pageSection, error) {
 		return hits[0], nil
 	}
 	if len(hits) > 1 {
-		var paths []string
-		for _, s := range hits {
-			paths = append(paths, fmt.Sprintf("%q", s.Path))
-		}
-		return pageSection{}, fmt.Errorf("%q names %d sections on this page — say which by its full path: %s",
-			want, len(hits), strings.Join(paths, ", "))
+		return pageSection{}, ambiguous(hits)
 	}
-	var all []string
-	for _, s := range secs {
-		if s.Path != "" {
-			all = append(all, fmt.Sprintf("%q", s.Path))
+	// A path with its ordinal, as the outline writes a repeated one.
+	for _, s := range headed {
+		if s.Dups > 1 && strings.EqualFold(s.label(), want) {
+			return s, nil
 		}
 	}
-	if len(all) == 0 {
-		return pageSection{}, fmt.Errorf("this page has no headings, so it has no sections to ask for — read it without section")
+	// The last heading alone.
+	for _, s := range headed {
+		if strings.EqualFold(s.lastHeading(), want) {
+			hits = append(hits, s)
+		}
 	}
-	return pageSection{}, fmt.Errorf("no section called %q on this page. It has: %s", want, strings.Join(all, ", "))
+	if len(hits) == 1 {
+		return hits[0], nil
+	}
+	if len(hits) > 1 {
+		return pageSection{}, ambiguous(hits)
+	}
+	// The last heading with its ordinal: the n-th section with that heading.
+	if m := ordinalSuffix.FindStringSubmatch(want); m != nil {
+		n, _ := strconv.Atoi(m[2])
+		var same []pageSection
+		for _, s := range headed {
+			if strings.EqualFold(s.lastHeading(), strings.TrimSpace(m[1])) {
+				same = append(same, s)
+			}
+		}
+		if n >= 1 && n <= len(same) {
+			return same[n-1], nil
+		}
+	}
+	// A number from the outline.
+	if m := sectionNumber.FindStringSubmatch(want); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		if n >= 1 && n <= len(headed) {
+			return headed[n-1], nil
+		}
+		return pageSection{}, fmt.Errorf("there is no section #%d — this page has #1 to #%d: %s", n, len(headed), refs(headed))
+	}
+	return pageSection{}, fmt.Errorf("no section called %q on this page. It has: %s", want, refs(headed))
 }
+
+var (
+	ordinalSuffix = regexp.MustCompile(`^(.+?)\s*\[(\d+)\]$`)
+	sectionNumber = regexp.MustCompile(`^#?\s*(\d+)$`)
+)

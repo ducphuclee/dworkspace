@@ -418,13 +418,14 @@ paragraph before the first heading:
 # Vertragsunterlagen — outline (~9.1k chars in 5 section(s))
 
 - (opening, before the first heading) — 31 chars
-- Vertrag — 24 chars
-  - Kündigung — ~4.4k chars
-  - Zahlung — ~4.4k chars
-- Anhang — 33 chars
+- Vertrag — 24 chars — #1
+  - Kündigung — ~4.4k chars — #2
+  - Zahlung — ~4.4k chars — #3
+- Anhang — 33 chars — #4
 
-Read one with get_page(page_id, section: "…"), naming the full path as it is
-written above, e.g. "Vertrag". Pass section: "*" to read the whole page anyway.
+Read one with get_page(page_id, section: "…"), naming its number as listed
+(e.g. "#1") or its full path, e.g. "Vertrag". A path that occurs more than once
+takes its [n], e.g. "… [2]". Pass section: "*" to read the whole page anyway.
 
 Was dieses Dokument regelt.
 ```
@@ -436,10 +437,16 @@ only summary a page has, and an outline without it costs a second call to learn
 what the page is even about.
 
 - `section` reads one section: the heading path as the outline writes it,
-  `"Vertrag › Kündigung"`. The **last heading alone** is accepted when it is
-  unambiguous, so a heading read off a search hit works without reconstructing
-  the path. Two sections of the same name are refused rather than guessed, and
-  the refusal names both full paths.
+  `"Vertrag › Kündigung"`, or its **number** from the outline, `"#2"`. The
+  **last heading alone** is accepted when it is unambiguous, so a heading read
+  off a search hit works without reconstructing the path. Two sections of the
+  same name are refused rather than guessed, and the refusal names each one by
+  number and by path.
+- A **path that occurs more than once** (a page with "Thông tin Jira ›
+  Requirements" twice) carries an ordinal in the outline, `Requirements [2]`,
+  and is read with `"Thông tin Jira › Requirements [2]"`, `"Requirements [2]"`
+  or its number. The full path alone is refused for such a page instead of
+  silently giving the first one.
 - `section: "*"` reads a long page whole.
 - `outline: true` returns only the tree, whatever the page's length — the
   cheapest way to find out whether a page is worth reading at all.

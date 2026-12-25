@@ -409,3 +409,107 @@ func TestTheSizeLimitDoesNotDependOnTheLanguage(t *testing.T) {
 			"so accented text is cut sooner than ascii of identical length")
 	}
 }
+
+// Two headings with the same FULL path — the real case (Stockbook, 25/12): a
+// page carried "Thông tin Jira › Requirements" twice. The refusal listed the
+// two identical paths, so there was no way to pick either one, and asking by
+// the full path silently returned the first. Every section now has a number
+// in the outline (#3), and a repeated path an ordinal ("… [2]"); both are
+// accepted by section, and the refusal names them.
+func dupPathPage(t *testing.T, s *Server, ws, uid string) {
+	t.Helper()
+	content := `[{"type":"heading","props":{"level":1},"content":[{"type":"text","text":"Thông tin Jira"}]},
+		{"type":"heading","props":{"level":2},"content":[{"type":"text","text":"Requirements"}]},
+		{"type":"paragraph","content":[{"type":"text","text":"erste Anforderungen"}]},
+		{"type":"heading","props":{"level":2},"content":[{"type":"text","text":"Breakdown"}]},
+		{"type":"paragraph","content":[{"type":"text","text":"erste Aufteilung"}]},
+		{"type":"heading","props":{"level":1},"content":[{"type":"text","text":"Thông tin Jira"}]},
+		{"type":"heading","props":{"level":2},"content":[{"type":"text","text":"Requirements"}]},
+		{"type":"paragraph","content":[{"type":"text","text":"zweite Anforderungen"}]}]`
+	if _, err := s.db.Exec(`INSERT INTO pages (id, title, content, position, created_at, updated_at, workspace_id, owner_id, visibility)
+		VALUES ('dup', 'Doppelte Pfade', ?, 0, ?, ?, ?, ?, 'workspace')`, content, now(), now(), ws, uid); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+}
+
+func TestAPathThatOccursTwiceCanStillBeChosen(t *testing.T) {
+	s := testServer(t)
+	uid, _ := signedIn(t, s, "a@example.com")
+	ws := soleWorkspace(t, s, uid)
+	dupPathPage(t, s, ws, uid)
+	p, _ := s.getPage("dup")
+
+	// The outline numbers every section and marks the repeat.
+	out, err := pageReadout(p, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"#1", "#2", "#3", "#4", "#5", "[2]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the outline lacks %q:\n%s", want, out)
+		}
+	}
+
+	read := func(section string) (string, error) { return pageReadout(p, false, section) }
+
+	// The full path, said once, no longer picks the first silently.
+	if _, err := read("Thông tin Jira › Requirements"); err == nil {
+		t.Error("a full path that occurs twice was resolved silently")
+	} else if !strings.Contains(err.Error(), "#2") || !strings.Contains(err.Error(), "#5") ||
+		!strings.Contains(err.Error(), "Thông tin Jira › Requirements [2]") {
+		t.Errorf("the refusal does not say how to choose: %v", err)
+	}
+	// The last heading alone: refused the same way, naming numbers and ordinals.
+	if _, err := read("Requirements"); err == nil || !strings.Contains(err.Error(), "#5") || !strings.Contains(err.Error(), "[2]") {
+		t.Errorf("an ambiguous last heading: %v", err)
+	}
+
+	// Each spelling reaches the section it names, and only that one.
+	for _, c := range []struct{ section, want, not string }{
+		{"#2", "erste Anforderungen", "zweite"},
+		{"#5", "zweite Anforderungen", "erste"},
+		{"5", "zweite Anforderungen", "erste"},
+		{"Thông tin Jira › Requirements [1]", "erste Anforderungen", "zweite"},
+		{"Thông tin Jira › Requirements [2]", "zweite Anforderungen", "erste"},
+		{"thông tin jira › requirements [2]", "zweite Anforderungen", "erste"},
+		{"Requirements [2]", "zweite Anforderungen", "erste"},
+		{"Breakdown", "erste Aufteilung", "Anforderungen"},
+	} {
+		got, err := read(c.section)
+		if err != nil {
+			t.Errorf("section %q: %v", c.section, err)
+			continue
+		}
+		if !strings.Contains(got, c.want) || strings.Contains(got, c.not) {
+			t.Errorf("section %q read the wrong part:\n%s", c.section, got)
+		}
+	}
+	// A number past the end says what the range is.
+	if _, err := read("#9"); err == nil || !strings.Contains(err.Error(), "#1") || !strings.Contains(err.Error(), "#5") {
+		t.Errorf("an out-of-range number: %v", err)
+	}
+}
+
+// A heading that is itself a number is read as the heading, not as "#N".
+func TestAHeadingNamedLikeANumberIsStillThatHeading(t *testing.T) {
+	s := testServer(t)
+	uid, _ := signedIn(t, s, "a@example.com")
+	ws := soleWorkspace(t, s, uid)
+	content := `[{"type":"heading","props":{"level":1},"content":[{"type":"text","text":"Einleitung"}]},
+		{"type":"paragraph","content":[{"type":"text","text":"vorne"}]},
+		{"type":"heading","props":{"level":1},"content":[{"type":"text","text":"1"}]},
+		{"type":"paragraph","content":[{"type":"text","text":"Kapitel eins"}]}]`
+	if _, err := s.db.Exec(`INSERT INTO pages (id, title, content, position, created_at, updated_at, workspace_id, owner_id, visibility)
+		VALUES ('num', 'Zahlen', ?, 0, ?, ?, ?, ?, 'workspace')`, content, now(), now(), ws, uid); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	p, _ := s.getPage("num")
+	got, err := pageReadout(p, false, "1")
+	if err != nil || !strings.Contains(got, "Kapitel eins") {
+		t.Errorf("section \"1\" should be the heading called 1: %v\n%s", err, got)
+	}
+	got, err = pageReadout(p, false, "#1")
+	if err != nil || !strings.Contains(got, "vorne") {
+		t.Errorf("section \"#1\" should be the first section: %v\n%s", err, got)
+	}
+}

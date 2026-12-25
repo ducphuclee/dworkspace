@@ -309,8 +309,8 @@ would have no parent in the list. Trashed pages are included, marked
 `POST /api/pages` takes `parentId`, `title`, `type`, `props` and `workspaceId`.
 `PATCH` accepts `title`, `icon`, `cover`, `content`, `props`, `propsPatch`,
 `parentId`, `position`, `visibility` (`"workspace"` or `"private"`),
-`isTemplate`, `tags`, `description` and `workspaceId`. Five things about it are
-worth knowing before you write a script:
+`isTemplate`, `tags`, `description`, `workspaceId` and `expect`. Six things
+about it are worth knowing before you write a script:
 
 - **`propsPatch` merges, `props` replaces.** Send only the keys you changed;
   a key set to `null` is removed. Two scripts editing different properties of
@@ -331,6 +331,15 @@ worth knowing before you write a script:
   write with no live document behind it at all (a page nobody has opened yet),
   is refused with `409` and the code `doc_replaced`. It is the wrong flag for a
   script writing from outside.
+- **`expect` refuses a save made from a stale copy.** Send the values you were
+  editing from, for the header fields you change: `{"description":"v1 edited",
+  "expect":{"description":"v1"}}`. If somebody (an agent, another tab) has
+  changed one of them since, nothing is written and the answer is `409` with
+  the code `stale_meta`, the fields that differ in `stale` and the stored
+  values in `current`. It covers `title`, `description`, `icon`, `cover` and
+  `tags`; without `expect` a save writes as before. The page in the browser
+  sends it, which is why an agent's new description is no longer saved over
+  by a page that was opened before it.
 - **`parentId` moves within one workspace only.** Moving between workspaces is
   the separate `workspaceId` field, which takes the whole subtree along and
   answers `{"ok":true,"moved":n,"workspaceId":"…"}`.
@@ -557,6 +566,7 @@ that checks permissions:
 | `{"type":"pages"}` | the page tree changed somewhere |
 | `{"type":"rows","collection":"…"}` | that database's rows changed |
 | `{"type":"notes","id":"…"}` | that page's raw trail changed |
+| `{"type":"page","id":"…"}` | that page's header (title, icon, cover, description, tags, properties) changed; an open page fetches it again |
 | `{"type":"presence"}` | somebody or some agent started or finished working |
 
 `GET /api/presence` lists who is working on what right now, which is what agents

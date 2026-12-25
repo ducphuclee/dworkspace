@@ -123,6 +123,31 @@ func (s *Server) inWorkspace(ws string) func(u *user) bool {
 	return func(u *user) bool { return s.isMember(u.ID, ws) && s.credentialMayEnter(u, ws) }
 }
 
+// pageChanged tells the members of a page's workspace that what its header
+// shows — title, icon, cover, description, tags, properties — changed.
+//
+// Without it an open page had no way to hear about a write made somewhere else.
+// The content-free "pages" event reloads the sidebar's list, but the page on
+// screen holds its own copy, fetched once when it opened; an agent's new
+// description sat in the database while the page kept showing the old one, and
+// the next edit made there saved the old text back over it (Stockbook, 25/12).
+// The body never had this problem: its live document is reset by every outside
+// write (resetYjsDoc), which makes the editor fetch again.
+//
+// It names the page, so it is addressed like notesChanged: only members of the
+// workspace, through a credential that may enter it, hear it.
+func (s *Server) pageChanged(pageID string) {
+	ws := s.pageWorkspace(pageID)
+	if ws == "" {
+		return
+	}
+	b, err := json.Marshal(map[string]string{"type": "page", "id": pageID})
+	if err != nil {
+		return
+	}
+	s.events.broadcastTo(string(b), s.inWorkspace(ws))
+}
+
 // rowChanged is rowsChanged for a page that MIGHT be a database row. Callers
 // that touch a page do not know or care whether it is one, so the check lives
 // here rather than at each of them.

@@ -45,17 +45,23 @@ Not everything on a page travels with the text.
 | Part of the page | Reaches the others |
 | --- | --- |
 | Document body | immediately, character by character |
-| Title, icon, cover, tags, description | saved half a second after you stop; the others' sidebar updates, an open page's own title field does not |
-| Properties of a database row | in every open view of that collection, within half a second; on the row's own open page not until you reload it |
+| Title, icon, cover, tags, description | saved half a second after you stop; the others' sidebar and their open copy of the page update |
+| Properties of a database row | in every open view of that collection and on the row's own open page, within half a second |
 | Comments | not live, see [Comments and notes](comments-and-notes.md) |
 | Raw trail (notes) | live; a note added by anyone appears under the page |
 | Rows of a collection | the open view reloads itself, see below |
 
-The title is the one worth knowing about. If a colleague renames the page you
-both have open, the name changes in your sidebar, and in the crumbs for the pages
-*above* this one. But the crumb for the page itself and the big title at the top
-keep the text you loaded until you leave and come back. Two people renaming a
-page at the same second is last-write-wins, not a merge.
+The header (title, icon, cover, tags, description, a row's properties) is not
+merged character by character like the body. When a colleague or an agent
+changes it while you have the page open, your page fetches it again and shows
+the new value — unless you are typing in that very field, in which case your
+edit is saved first. If your edit was made from a value that had already been
+replaced (your browser missed the change, say because the connection had
+dropped), it is not saved: the message **This page was changed elsewhere, so
+your edit was not saved. The current version is shown.** appears and the field
+shows the newer value. This is how an agent's new description used to be lost:
+a page opened before the agent wrote kept the old text, and the next edit
+there saved it back.
 
 ### Collections are not shared documents
 

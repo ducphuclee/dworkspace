@@ -743,6 +743,7 @@ func (s *Server) applyEditUngated(u *user, p pageChangeProposal) (pageChangeProp
 	s.healProposalIndex(p.PageID)
 	s.resetYjsDoc(p.PageID)
 	s.rowChanged(p.PageID)
+	s.pageChanged(p.PageID)
 	s.fireWebhook("page.updated", p.PageID)
 	s.pagesChanged()
 	return p, nil
@@ -941,6 +942,7 @@ func (s *Server) publishPageChangeProposal(pageID, proposalID string, u *user) (
 	if p.Kind == proposalKindEdit {
 		s.resetYjsDoc(pageID)
 		s.rowChanged(pageID)
+		s.pageChanged(pageID)
 		s.fireWebhook("page.updated", pageID)
 	} else {
 		s.rowChanged(pageID)

@@ -574,6 +574,9 @@ func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
 		Tags        *[]string       `json:"tags"`
 		Description *string         `json:"description"`
 		WorkspaceID *string         `json:"workspaceId"`
+		// What the caller believes is stored for the header fields it edits —
+		// see page_meta_guard.go. Optional; without it the save writes as before.
+		Expect json.RawMessage `json:"expect"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		httpError(w, 400, "invalid JSON")
@@ -739,6 +742,27 @@ func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
+	// A save made from a stale copy of the header is refused rather than
+	// allowed to overwrite a newer value (page_meta_guard.go). Inside the
+	// transaction, so nothing lands between the comparison and the write.
+	if t := bytes.TrimSpace(body.Expect); len(t) > 0 && string(t) != "null" {
+		stale, current, err := staleMeta(tx, id, t)
+		if err == sql.ErrNoRows {
+			httpError(w, 404, "page not found")
+			return
+		}
+		if err != nil {
+			httpError(w, 400, "expect must be an object of the header fields being edited")
+			return
+		}
+		if len(stale) > 0 {
+			httpErrorData(w, http.StatusConflict, "stale_meta",
+				"this page was changed elsewhere since it was loaded ("+strings.Join(stale, ", ")+"); nothing was saved",
+				map[string]any{"stale": stale, "current": current})
+			return
+		}
+	}
+
 	// Field-level props merge: only the changed keys are sent, so two devices
 	// editing different properties of the same row don't clobber each other.
 	// A key set to null deletes it.
@@ -894,6 +918,8 @@ func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
 		// card themselves — a person editing a property should not have to tell
 		// the other browsers to reload.
 		s.rowChanged(id)
+		// And a second tab with this very page open has to show the new header.
+		s.pageChanged(id)
 	}
 	// One event for a save, whether the body changed, the metadata did, or both
 	// — a receiver wants "this page changed", not our internal split.

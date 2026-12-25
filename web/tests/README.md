@@ -102,3 +102,11 @@ member sees "No access" for the data widgets behind a private page while the tex
 widget still shows, and the Markdown export. Set `DWORKSPACE_TEST_BINARY` to a
 prebuilt server binary to skip `go build`, and `SMOKE_DIR` to a directory to keep
 the screenshots `01-dashboard.png`, `02-live-update.png` and `03-no-access.png`.
+
+Live page header covers an agent writing to a row page somebody has open
+(Stockbook, 25/12): the agent's description, title, property and body
+(`write_content` replace, append and prepend) appear without a reload; an edit
+made there builds on the agent's value and survives a reload; a second tab
+follows the first; and a tab whose event stream is cut has its stale save
+refused with a message instead of overwriting the newer value. Run it alone
+with `PLAYWRIGHT_CHANNEL=chrome node web/tests/page-meta-live.mjs`.

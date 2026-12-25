@@ -4,7 +4,7 @@ import { serverMessage } from './serverErrors';
 import { WifiOff } from 'lucide-react';
 import type { Me, PageMeta, PageType, User, Workspace } from './types';
 import Sidebar from './components/Sidebar';
-import Editor from './components/Editor';
+import Editor, { PAGE_CHANGED } from './components/Editor';
 import ProposalReviewModal from './components/ProposalReviewModal';
 import SkillsApp, { skillsRouteFromLocation, type SkillsRoute } from './components/SkillsApp';
 import TabBar from './components/TabBar';
@@ -898,6 +898,13 @@ export default function App() {
         // the text would reach every browser on the instance.
         if (msg.type === 'notes' && msg.id) {
           window.dispatchEvent(new CustomEvent('dworkspace:notes', { detail: msg.id }));
+        }
+        // A page's header (title, description, tags, properties…) changed
+        // somewhere else — an agent, another tab. The open page holds its own
+        // copy and fetches it again; without this it kept the old description
+        // and saved it back over the new one on the next edit.
+        if (msg.type === 'page' && msg.id) {
+          window.dispatchEvent(new CustomEvent(PAGE_CHANGED, { detail: msg.id }));
         }
       } catch {
         /* ignore malformed events */

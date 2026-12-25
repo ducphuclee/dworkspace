@@ -383,6 +383,10 @@ export const api = {
       // Move to another workspace: takes the whole subtree along and puts the
       // page at the top level there.
       workspaceId: string;
+      // What this copy believes is stored for the header fields it saves. A
+      // save made from a stale copy is refused with 409 stale_meta instead of
+      // overwriting a newer value (server/page_meta_guard.go).
+      expect: Partial<{ title: string; description: string; icon: string; cover: string; tags: string[] }>;
     }>,
     // gen: the document generation an autosave descends from (collab.ts).
     opts?: { materialize?: boolean; gen?: number | null; replaced?: boolean },

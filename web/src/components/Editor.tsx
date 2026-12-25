@@ -558,6 +558,23 @@ function TagChip({
   );
 }
 
+// The DOM event App sends when the server names a page whose header changed
+// elsewhere (server/events.go pageChanged). Its detail is the page id.
+export const PAGE_CHANGED = 'dworkspace:page';
+
+// The header fields a page saves through saveMeta, and so the ones a save says
+// it expects (server/page_meta_guard.go).
+type MetaKey = 'title' | 'icon' | 'cover' | 'tags' | 'description';
+type MetaFields = { title: string; icon: string; cover: string; tags: string[]; description: string };
+const META_KEYS: MetaKey[] = ['title', 'icon', 'cover', 'tags', 'description'];
+const metaOf = (p: Pick<PageMeta, MetaKey>): MetaFields => ({
+  title: p.title,
+  icon: p.icon,
+  cover: p.cover,
+  tags: p.tags ?? [],
+  description: p.description ?? '',
+});
+
 // RowProperties renders a database row's typed properties as a Notion-style
 // panel under the title (label · value), so a row's page shows its Status,
 // Priority, etc. as real fields — not as text dumped into the body. Shown only
@@ -837,6 +854,13 @@ function PageHeader({
   const coverInput = useRef<HTMLInputElement>(null);
   const saveTimer = useRef<number | undefined>(undefined);
   const pendingMeta = useRef<{ title?: string; icon?: string; cover?: string; tags?: string[]; description?: string }>({});
+  // What the server holds for the header, as far as this page knows. Every save
+  // names these as the values it edits, so a save made from a copy that is no
+  // longer current is refused instead of overwriting the newer value.
+  const serverMeta = useRef<MetaFields>(metaOf(page));
+  // Fields whose save is on its way: a refresh must not put the old value back
+  // over what is being written.
+  const inFlight = useRef<Set<MetaKey>>(new Set());
   const bodyRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
 
@@ -1038,12 +1062,94 @@ function PageHeader({
     saveTimer.current = window.setTimeout(() => {
       const merged = pendingMeta.current;
       pendingMeta.current = {};
-      api.updatePage(pageId, merged).catch(() => {
-        Object.assign(pendingMeta.current, merged); // keep for a later retry
-        toast(t('Title/icon not saved'));
-      });
+      const keys = (Object.keys(merged) as MetaKey[]).filter((k) => META_KEYS.includes(k));
+      const expect: Partial<MetaFields> = {};
+      const before: Partial<MetaFields> = {};
+      for (const k of keys) {
+        (expect as Record<string, unknown>)[k] = serverMeta.current[k];
+        (before as Record<string, unknown>)[k] = serverMeta.current[k];
+        // Counted as stored from now on: a second save typed while this one
+        // is on its way edits what this one writes, not what was there before.
+        (serverMeta.current as Record<string, unknown>)[k] = merged[k];
+        inFlight.current.add(k);
+      }
+      const settle = () => keys.forEach((k) => inFlight.current.delete(k));
+      api
+        .updatePage(pageId, { ...merged, expect })
+        .then((saved) => {
+          settle();
+          // The stored form (tags normalised, a long description cut), unless
+          // a newer save has moved on meanwhile.
+          const stored = metaOf(saved);
+          for (const k of keys) {
+            if (serverMeta.current[k] === merged[k]) (serverMeta.current as Record<string, unknown>)[k] = stored[k];
+          }
+        })
+        .catch((e: unknown) => {
+          settle();
+          for (const k of keys) {
+            if (serverMeta.current[k] === merged[k]) (serverMeta.current as Record<string, unknown>)[k] = before[k];
+          }
+          if (e instanceof ApiError && e.status === 409 && e.code === 'stale_meta') {
+            // Somebody else (an agent, another tab) wrote one of these fields
+            // since this page loaded. Saving anyway is what used to lose their
+            // value; show theirs instead, and say that this edit was not kept.
+            for (const k of keys) delete (pendingMeta.current as Record<string, unknown>)[k];
+            toast(t('This page was changed elsewhere, so your edit was not saved. The current version is shown.'));
+            void refreshMeta(keys);
+            return;
+          }
+          Object.assign(pendingMeta.current, merged); // keep for a later retry
+          toast(t('Title/icon not saved'));
+        });
     }, 500);
   };
+
+  // Fetch the header again after a change made elsewhere and show it — except
+  // for fields this page is busy saving, whose newer value is on its way.
+  // `force` names fields to take from the server even so (after a refusal).
+  const refreshMeta = async (force: MetaKey[] = []) => {
+    let fresh: Page;
+    try {
+      fresh = await api.getPage(pageId);
+    } catch {
+      return;
+    }
+    const busy = new Set<string>([...Object.keys(pendingMeta.current), ...inFlight.current]);
+    for (const k of force) busy.delete(k);
+    const stored = metaOf(fresh);
+    const patch: Partial<PageMeta> = { props: fresh.props, visibility: fresh.visibility, updatedAt: fresh.updatedAt };
+    for (const k of META_KEYS) {
+      if (busy.has(k)) continue;
+      (serverMeta.current as Record<string, unknown>)[k] = stored[k];
+      (patch as Record<string, unknown>)[k] = stored[k];
+    }
+    if (patch.description !== undefined) {
+      setDescription(patch.description);
+      if (patch.description) setShowDesc(true);
+    }
+    if (patch.tags !== undefined) setTags(patch.tags);
+    // Title, icon, cover and visibility follow the page through the effect
+    // below; the row's properties follow it in RowProperties.
+    onLocalMeta(patch);
+  };
+  const refreshRef = useRef(refreshMeta);
+  refreshRef.current = refreshMeta;
+  useEffect(() => {
+    let timer: number | undefined;
+    const onChanged = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== pageId) return;
+      // Several writes in a row (an agent setting three things) arrive as
+      // several events; one fetch after the last is enough.
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void refreshRef.current(), 150);
+    };
+    window.addEventListener(PAGE_CHANGED, onChanged);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener(PAGE_CHANGED, onChanged);
+    };
+  }, [pageId]);
 
   // Tags: client-side clean (strip '#', dedupe) is cosmetic — the server
   // re-normalizes authoritatively on save.

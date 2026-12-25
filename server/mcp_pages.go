@@ -156,6 +156,9 @@ func (s *Server) mcpUpdatePageMeta(pageID, title, icon, cover, description, visi
 	}
 	s.reindexPage(pageID)
 	s.pagesChanged()
+	// A page open in a browser shows these fields from its own copy; without
+	// this it kept the old description and saved it back on the next edit.
+	s.pageChanged(pageID)
 	return fmt.Sprintf("Updated %s on page %s", strings.Join(changed, ", "), pageID), nil
 }
 

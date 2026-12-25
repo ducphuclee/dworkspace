@@ -128,6 +128,9 @@ func (s *Server) mcpSetProperties(pageID string, properties json.RawMessage, act
 	// An open board must show the move without a reload — that is the whole
 	// point of an agent working while somebody watches.
 	s.rowChanged(pageID)
+	// And the row's own page, if somebody has it open: its property panel
+	// holds a copy of its own.
+	s.pageChanged(pageID)
 
 	// Its own audit entry, carrying the diff — the generic one in the MCP
 	// dispatch has no way to know what changed. set_properties is excluded

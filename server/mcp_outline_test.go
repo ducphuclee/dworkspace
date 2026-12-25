@@ -449,6 +449,11 @@ func TestAPathThatOccursTwiceCanStillBeChosen(t *testing.T) {
 			t.Errorf("the outline lacks %q:\n%s", want, out)
 		}
 	}
+	// The example in the hint is one that resolves: here the first path occurs
+	// twice, so the bare path would be refused.
+	if !strings.Contains(out, `e.g. "Thông tin Jira [1]"`) {
+		t.Errorf("the hint's example is not one that resolves:\n%s", out)
+	}
 
 	read := func(section string) (string, error) { return pageReadout(p, false, section) }
 

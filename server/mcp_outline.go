@@ -345,11 +345,12 @@ func headedCount(secs []pageSection) int {
 }
 
 // exampleSectionPath picks a real path for the hint, so the example an agent
-// copies is one that actually resolves.
+// copies is one that actually resolves — with its [n] when the path occurs
+// more than once, since the bare path would then be refused.
 func exampleSectionPath(secs []pageSection) string {
 	for _, s := range secs {
 		if s.Path != "" {
-			return s.Path
+			return s.label()
 		}
 	}
 	return ""

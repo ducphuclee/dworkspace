@@ -773,6 +773,16 @@ there is no canonical update, search update, Yjs reset, webhook, or page
 updated timestamp. Publishing checks the base hash and refuses a stale
 proposal instead of overwriting a newer human edit.
 
+What counts as stale is the **title and body**. A page whose header moved on
+since the proposal was made — a task's status set by an agent, its card moved on
+the board, its description edited — is still published: each header field
+(icon, cover, description, tags, and each property separately) is merged
+against the page as it was when the proposal was made. A field the proposal
+leaves alone keeps the page's newer value; a field the proposal changes takes
+the proposal's value, unless the page changed that same field too, which is
+refused as a conflict. So a body proposed for a task lands without moving the
+card back.
+
 `prepend` saves a revision before writing. It remains a direct operational
 append-style mutation and resets the live document as before.
 

@@ -608,8 +608,11 @@ func TestEditProposalStaleMetadataCannotBeOverwritten(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE pages SET description = 'newer metadata' WHERE id = ?`, page); err != nil {
 		t.Fatal(err)
 	}
+	// The proposal does not touch the description, so the newer one is carried
+	// over rather than blocking publication (proposal_rebase.go) — and it is
+	// never overwritten with the proposal's older copy.
 	rec := proposalRequest(t, s, cookie, http.MethodPost, "/api/proposals/"+id+"/publish", `{}`)
-	if rec.Code != http.StatusConflict {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("metadata-stale publish = %d %s", rec.Code, rec.Body.String())
 	}
 	var description string

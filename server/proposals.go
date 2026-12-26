@@ -972,7 +972,14 @@ func (s *Server) applyProposedEditTx(tx *sql.Tx, u *user, p pageChangeProposal, 
 	currentHash := pageRevisionHash(title, content, pageType, icon, cover, description, tags, props)
 	legacyHash := strings.HasPrefix(p.BaseHash, "legacy-content:") && pageContentHash(title, content) == strings.TrimPrefix(p.BaseHash, "legacy-content:")
 	if currentHash != p.BaseHash && !legacyHash {
-		return errProposalConflict
+		// The page moved on since the proposal was made. That is a conflict
+		// only if it moved on in something the proposal changes too — see
+		// rebaseEditProposal.
+		rebased, ok := rebaseEditProposal(p, title, content, pageType, icon, cover, description, tags, props)
+		if !ok {
+			return errProposalConflict
+		}
+		p = rebased
 	}
 	// Compressed where that pays, like every other revision — see revisions_store.go.
 	stored, gz, assets := encodeRevision(content)

@@ -76,7 +76,9 @@ review switches from a two-column comparison to a single readable column.
   and human publisher remain auditable. Human edits use a structure-preserving
   block editor and save exact proposed block JSON. Edit proposals retain their
   original revision hash over title, body, and relevant metadata for stale
-  protection; canonical metadata changes also block publication.
+  protection. A changed title or body blocks publication; header fields
+  (icon, cover, description, tags, properties) merge three-way against the
+  original snapshot, and block only when both sides changed the same one.
 - **Accessibility:** labelled dialog, native buttons, keyboard tab order,
   visible focus, status text independent of colour.
 - **Motion:** existing 100–150ms control transitions; no decorative motion.

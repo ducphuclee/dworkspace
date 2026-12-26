@@ -277,15 +277,15 @@ var mcpTools = []map[string]any{
 		"name": "update_page",
 		"description": "Update a page's metadata: icon, cover, description, tags, visibility — and where it sits. Title changes create a proposed revision that stays unchanged until a human publishes it. " +
 			"parent_id moves it under another page (empty string moves it to the top level), workspace_id moves it and its whole sub-tree into another workspace, " +
-			"and favorite pins it in the sidebar. Only the fields you pass are changed. Tags replace the whole list — call list with kind=\"tags\" first and " +
+			"and favorite pins it in the sidebar. Only the fields you pass are changed: a field you leave out (or send as null) stays as it is, while description, icon or cover sent as \"\" clears it. Tags replace the whole list — call list with kind=\"tags\" first and " +
 			"reuse existing tags instead of inventing near-duplicates. Cover: " + coverHint,
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
 				"page_id":      map[string]any{"type": "string"},
 				"title":        map[string]any{"type": "string"},
-				"icon":         map[string]any{"type": "string", "description": "Emoji, \"lucide:Name\", \"mdi:Name\" or an image URL"},
-				"cover":        map[string]any{"type": "string", "description": "Image URL or \"gradient:linear-gradient(...)\""},
-				"description":  map[string]any{"type": "string"},
+				"icon":         map[string]any{"type": "string", "description": "Emoji, \"lucide:Name\", \"mdi:Name\" or an image URL; \"\" removes the icon"},
+				"cover":        map[string]any{"type": "string", "description": "Image URL or \"gradient:linear-gradient(...)\"; \"\" removes the cover"},
+				"description":  map[string]any{"type": "string", "description": "\"\" clears the description; leave it out to keep it"},
 				"visibility":   map[string]any{"type": "string", "description": "\"workspace\" (everyone in the workspace) or \"private\" (only you)"},
 				"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Replaces all tags on the page"},
 				"parent_id":    map[string]any{"type": "string", "description": "Move under this page. Pass \"\" to move it to the top level."},
@@ -1514,11 +1514,16 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 				}
 				done = append(done, proposal)
 			}
-			hasMeta := args.Icon != "" || args.Cover != "" ||
-				args.Description != "" || args.Visibility != "" || args.Tags != nil
+			// "description": "" clears the description; leaving it out keeps
+			// it. Both decode to "" in args, which is why an agent could set a
+			// description and never empty it again — the same for icon and
+			// cover. Whether the key was SENT decides (null counts as not sent).
+			icon, cover, description := sentString(rawArgs, "icon"), sentString(rawArgs, "cover"), sentString(rawArgs, "description")
+			hasMeta := icon != nil || cover != nil ||
+				description != nil || args.Visibility != "" || args.Tags != nil
 			if hasMeta {
-				msg, err := s.mcpUpdatePageMeta(args.PageID, "", args.Icon, args.Cover,
-					args.Description, args.Visibility, args.Tags)
+				msg, err := s.mcpUpdatePageMeta(args.PageID, "", icon, cover,
+					description, args.Visibility, args.Tags)
 				if err != nil {
 					return "", err
 				}

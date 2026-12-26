@@ -96,7 +96,9 @@ func (s *Server) mcpInsertBlocks(pageID string, raw json.RawMessage, beforeID, a
 // — the same fields as PATCH /api/pages/{id}. Before this an agent could only
 // change title and icon, and was shut out of tags, cover and visibility even
 // though the interface offers them.
-func (s *Server) mcpUpdatePageMeta(pageID, title, icon, cover, description, visibility string, tags *[]string) (string, error) {
+// icon, cover and description are pointers: nil leaves the field alone, ""
+// clears it.
+func (s *Server) mcpUpdatePageMeta(pageID, title string, icon, cover, description *string, visibility string, tags *[]string) (string, error) {
 	sets := []string{"updated_at = ?"}
 	sqlArgs := []any{now()}
 	changed := []string{}
@@ -109,24 +111,24 @@ func (s *Server) mcpUpdatePageMeta(pageID, title, icon, cover, description, visi
 	if title != "" {
 		add("title", title, "title")
 	}
-	if icon != "" {
-		add("icon", icon, "icon")
+	if icon != nil {
+		add("icon", *icon, "icon")
 	}
-	if cover != "" {
+	if cover != nil {
 		// The same check the REST handler makes (see validCover in pages.go).
 		// It was missing here, and the gap was not cosmetic: anything that does
 		// not start with "gradient:" is rendered as url(<value>), so a cover set
 		// over MCP could point at a foreign host and every viewer of that page
 		// would fetch from it — a beacon, planted by an agent, in a document
 		// other people open.
-		if !validCover(cover) {
+		if !validCover(*cover) {
 			return "", fmt.Errorf("invalid cover — use %q or an uploaded %q path; an external URL is refused because every viewer of the page would fetch from that host",
 				"gradient:linear-gradient(...)", "/files/...")
 		}
-		add("cover", cover, "cover")
+		add("cover", *cover, "cover")
 	}
-	if description != "" {
-		add("description", description, "description")
+	if description != nil {
+		add("description", *description, "description")
 	}
 	if visibility != "" {
 		if visibility != "workspace" && visibility != "private" {
@@ -160,6 +162,20 @@ func (s *Server) mcpUpdatePageMeta(pageID, title, icon, cover, description, visi
 	// this it kept the old description and saved it back on the next edit.
 	s.pageChanged(pageID)
 	return fmt.Sprintf("Updated %s on page %s", strings.Join(changed, ", "), pageID), nil
+}
+
+// sentString reads a string argument that was actually sent: nil when the
+// key is missing or null, so "" can mean "clear it".
+func sentString(rawArgs json.RawMessage, key string) *string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(rawArgs, &m) != nil || !mcpArgSent(m[key]) {
+		return nil
+	}
+	var v string
+	if json.Unmarshal(m[key], &v) != nil {
+		return nil
+	}
+	return &v
 }
 
 // --- Inhalt ersetzen --------------------------------------------------------

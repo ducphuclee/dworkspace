@@ -715,6 +715,12 @@ properties then fail, the error names the new id so nothing is lost.
 
 Metadata and place, in one tool. Only the fields you pass change.
 
+**Leaving a field out is not the same as sending it empty.** A field you do not
+send, or send as `null`, stays as it is. `description`, `icon` or `cover` sent as
+`""` clears it: `{"page_id":"…","description":""}` empties the description and
+touches nothing else. (It used to be refused with "nothing to update", so a
+description once set could not be emptied by an agent.)
+
 | Parameter | Type | Required |
 | --- | --- | --- |
 | `page_id` | string | yes |

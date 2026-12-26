@@ -667,8 +667,14 @@ func (s *Server) runIngest(jobID, userID, parentID, workspaceID string, items []
 				}
 			}
 			if len(patch) > 0 {
+				// Not an agent's write: the import has already matched the
+				// columns to properties and added missing options, so it
+				// stores straight away, whatever DWORKSPACE_STRICT_PROPS says.
 				b, _ := json.Marshal(patch)
-				if _, err := s.mcpSetProperties(id, b, nil); err != nil {
+				var checked map[string]json.RawMessage
+				json.Unmarshal(b, &checked)
+				s.checkPropPatch(parentID, checked)
+				if _, err := s.writeRowProps(id, checked, nil); err != nil {
 					s.ingest.update(jobID, func(j *ingestJob) {
 						if len(j.Errors) < 10 {
 							j.Errors = append(j.Errors, fmt.Sprintf("%s: properties: %v", it.title, err))

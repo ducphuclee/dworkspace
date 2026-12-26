@@ -76,21 +76,32 @@ func (s *Server) mcpQueryRows(u *user, pageID string, flat []rowFilter, groups [
 }
 
 // mcpSetProperties field-level-merges the given property values into a row's
-// props, mirroring the REST propsPatch semantics (null clears a key).
+// props, mirroring the REST propsPatch semantics (null clears a key). Keys and
+// option values are checked against the row's database (checkPropPatch): what
+// does not fit is written with a warning appended to the answer, or, with
+// DWORKSPACE_STRICT_PROPS=1, refused before anything is written.
 func (s *Server) mcpSetProperties(pageID string, properties json.RawMessage, actor *user) (string, error) {
-	if len(properties) == 0 {
-		return "", fmt.Errorf("properties is required")
+	patch, err := parsePropPatch(properties)
+	if err != nil {
+		return "", err
 	}
-	var patch map[string]json.RawMessage
-	if err := json.Unmarshal(properties, &patch); err != nil {
-		return "", fmt.Errorf("properties must be a JSON object")
+	problems := s.checkPropPatch(s.rowCollection(pageID), patch)
+	if len(problems) > 0 && strictProps() {
+		return "", propRefusal(problems)
 	}
-	// Map select values that arrive as a NAME onto the id, and wrap a single
-	// value written to a list-shaped property into a list.
-	// MUST come before tx.Begin(): the pool holds exactly ONE connection, so a
-	// query inside the open transaction would block forever.
-	s.normalizePropValues(pageID, patch)
+	msg, err := s.writeRowProps(pageID, patch, actor)
+	if err != nil {
+		return "", err
+	}
+	if len(problems) > 0 {
+		// After the usual sentence, never instead of it: clients read that.
+		msg += propWarning(problems)
+	}
+	return msg, nil
+}
 
+// writeRowProps stores an already checked patch on a row.
+func (s *Server) writeRowProps(pageID string, patch map[string]json.RawMessage, actor *user) (string, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err

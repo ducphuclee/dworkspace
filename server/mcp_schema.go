@@ -803,11 +803,31 @@ func (s *Server) mcpCreateRows(userID, pageID string, rows json.RawMessage) (str
 	var pos float64
 	s.db.QueryRow(`SELECT COALESCE(MAX(position), 0) + 1 FROM pages WHERE parent_id = ?`, pageID).Scan(&pos)
 
-	ids := []string{}
-	for _, r := range list {
+	// Every row is checked before the first one is created, so a bad row
+	// refuses the call (enforce) or adds a warning (warn) without leaving half
+	// the rows behind.
+	patches := make([]map[string]json.RawMessage, len(list))
+	var problems []string
+	for i, r := range list {
 		if strings.TrimSpace(r.Title) == "" {
-			return "", fmt.Errorf("every row needs a title (row %d is empty) — nothing was created", len(ids)+1)
+			return "", fmt.Errorf("every row needs a title (row %d is empty) — nothing was created", i+1)
 		}
+		if len(r.Properties) == 0 || string(r.Properties) == "null" {
+			continue
+		}
+		patch, err := parsePropPatch(r.Properties)
+		if err != nil {
+			return "", fmt.Errorf("row %d (%q): %v — nothing was created", i+1, r.Title, err)
+		}
+		patches[i] = patch
+		problems = append(problems, prefixed(fmt.Sprintf("row %d (%q)", i+1, r.Title), s.checkPropPatch(pageID, patch))...)
+	}
+	if len(problems) > 0 && strictProps() {
+		return "", propRefusal(problems)
+	}
+
+	ids := []string{}
+	for i, r := range list {
 		id := newID()
 		ts := now()
 		if _, err := s.db.Exec(`INSERT INTO pages (id, parent_id, title, icon, content, position, created_at, updated_at, workspace_id, owner_id, visibility) VALUES (?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, 'workspace')`,
@@ -815,8 +835,8 @@ func (s *Server) mcpCreateRows(userID, pageID string, rows json.RawMessage) (str
 			return "", fmt.Errorf("created %d row(s), then failed on %q: %w", len(ids), r.Title, err)
 		}
 		pos++
-		if len(r.Properties) > 0 {
-			if _, err := s.mcpSetProperties(id, r.Properties, nil); err != nil {
+		if patches[i] != nil {
+			if _, err := s.writeRowProps(id, patches[i], nil); err != nil {
 				return "", fmt.Errorf("created %d row(s), then failed setting properties on %q: %w", len(ids)+1, r.Title, err)
 			}
 		}
@@ -825,7 +845,12 @@ func (s *Server) mcpCreateRows(userID, pageID string, rows json.RawMessage) (str
 	}
 	s.pagesChanged()
 	s.rowsChanged(pageID)
-	b, _ := json.Marshal(map[string]any{"created": len(ids), "ids": ids})
+	out := map[string]any{"created": len(ids), "ids": ids}
+	if len(problems) > 0 {
+		// Beside the fields clients read, never in place of them.
+		out["warnings"] = problems
+	}
+	b, _ := json.Marshal(out)
 	return string(b), nil
 }
 
@@ -855,121 +880,36 @@ func (s *Server) mcpBatchSetProperties(caller *user, updates json.RawMessage) (s
 			return "", fmt.Errorf("page %q not found (nothing was changed)", u.PageID)
 		}
 	}
+	// And the schema for all of them: with DWORKSPACE_STRICT_PROPS=1 one row
+	// that does not fit refuses the whole call before anything is written.
+	patches := make([]map[string]json.RawMessage, len(list))
+	var problems []string
+	for i, u := range list {
+		patch, err := parsePropPatch(u.Properties)
+		if err != nil {
+			return "", fmt.Errorf("row %q: %v (nothing was changed)", u.PageID, err)
+		}
+		patches[i] = patch
+		problems = append(problems, prefixed("row "+u.PageID, s.checkPropPatch(s.rowCollection(u.PageID), patch))...)
+	}
+	if len(problems) > 0 && strictProps() {
+		return "", propRefusal(problems)
+	}
 	done := 0
-	for _, u := range list {
+	for i, u := range list {
 		// With the caller, so each change lands in the activity log and can be
 		// taken back like a single one.
-		if _, err := s.mcpSetProperties(u.PageID, u.Properties, caller); err != nil {
+		if _, err := s.writeRowProps(u.PageID, patches[i], caller); err != nil {
 			return "", fmt.Errorf("updated %d row(s), then failed on %q: %w", done, u.PageID, err)
 		}
 		done++
 	}
 	s.pagesChanged()
-	return fmt.Sprintf("Updated properties on %d row(s)", done), nil
-}
-
-// normalizePropValues brings a property patch into the shape the rest of the
-// code reads, before any of it is stored. Two corrections, both of them from
-// watching agents write perfectly reasonable JSON that then went quiet.
-//
-// A select value written as a NAME becomes the matching option id. An agent
-// naturally sets `{"status": "Planned"}` — the name it handed out itself when
-// creating the column. What has to be stored is the id ("planned"). Left
-// unresolved the values did land in the database, but no board column and no
-// filter found them again: 51 values were lying around as quiet dead entries.
-// The matching is case insensitive; if nothing matches the value stays as it is
-// (then it is not a select field, or it is a new value that add_select_option
-// is meant to add).
-//
-// A LIST-SHAPED property (relation, multiselect) written as a single value
-// becomes a one-element list. `{"system": "abc"}` is the obvious way to link
-// one row to one other row, and it used to store exactly like that. Nothing
-// looked wrong afterwards — the row still grouped into its board column and
-// still matched its filter, because both compare loosely — while every
-// backrelation and every rollup passed straight over it and the chip stayed
-// blank on the card. Ten rows sat that way for weeks.
-//
-// The wrap runs AFTER the name resolution above, so `{"tags": "Bug"}` on a
-// multiselect ends up as ["bug"] and not ["Bug"].
-func (s *Server) normalizePropValues(pageID string, patch map[string]json.RawMessage) {
-	var parentID string
-	if err := s.db.QueryRow(`SELECT COALESCE(parent_id, '') FROM pages WHERE id = ?`, pageID).Scan(&parentID); err != nil || parentID == "" {
-		return
+	msg := fmt.Sprintf("Updated properties on %d row(s)", done)
+	if len(problems) > 0 {
+		msg += propWarning(problems)
 	}
-	schema, _, err := s.loadCollection(parentID)
-	if err != nil {
-		return
-	}
-	byProp := map[string]map[string]string{} // propID -> lowercased name or id -> id
-	listShaped := map[string]bool{}
-	for _, p := range schema {
-		id, _ := p["id"].(string)
-		if id == "" {
-			continue
-		}
-		switch t, _ := p["type"].(string); t {
-		case "relation", "multiselect":
-			listShaped[id] = true
-		}
-		opts, _ := p["options"].([]any)
-		if len(opts) == 0 {
-			continue
-		}
-		m := map[string]string{}
-		for _, o := range opts {
-			om, _ := o.(map[string]any)
-			oid, _ := om["id"].(string)
-			name, _ := om["name"].(string)
-			if oid == "" {
-				continue
-			}
-			m[strings.ToLower(oid)] = oid
-			if name != "" {
-				m[strings.ToLower(name)] = oid
-			}
-		}
-		byProp[id] = m
-	}
-	for prop, raw := range patch {
-		if m, ok := byProp[prop]; ok {
-			// Single value
-			var one string
-			if json.Unmarshal(raw, &one) == nil {
-				if id, hit := m[strings.ToLower(one)]; hit && id != one {
-					if b, err := json.Marshal(id); err == nil {
-						raw = b
-					}
-				}
-			} else {
-				// Multiple choice
-				var many []string
-				if json.Unmarshal(raw, &many) == nil {
-					out, changed := make([]string, len(many)), false
-					for i, v := range many {
-						out[i] = v
-						if id, hit := m[strings.ToLower(v)]; hit && id != v {
-							out[i] = id
-							changed = true
-						}
-					}
-					if changed {
-						if b, err := json.Marshal(out); err == nil {
-							raw = b
-						}
-					}
-				}
-			}
-		}
-		if listShaped[prop] {
-			var one string
-			if json.Unmarshal(raw, &one) == nil && one != "" {
-				if b, err := json.Marshal([]string{one}); err == nil {
-					raw = b
-				}
-			}
-		}
-		patch[prop] = raw
-	}
+	return msg, nil
 }
 
 // resolveFilterValues maps filter values written as an option NAME onto the id

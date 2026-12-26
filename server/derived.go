@@ -395,7 +395,7 @@ func (s *Server) backrelationIDs(u *user, def propDef, rows []map[string]any) []
 // relationIDs reads a relation's stored value, which is a list of target ids.
 //
 // A single id stored WITHOUT its list counts too. Writes are normalised now
-// (normalizePropValues), but rows written before that are already sitting in
+// (checkPropPatch), but rows written before that are already sitting in
 // databases, and reading them strictly is what made them invisible in the first
 // place: the row kept its board column and its filter, so nothing looked
 // broken, while backrelations and rollups skipped it. Accepting the bare string

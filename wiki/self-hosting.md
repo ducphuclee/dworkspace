@@ -254,6 +254,7 @@ Every variable carries the `DWORKSPACE_` prefix. The prefix is not optional: a b
 | `SALT_RESTORE_FORCE` | empty | any value lets `salt restore` overwrite an existing database |
 | `SALT_IMPORT_ALLOW_PRIVATE` | empty | must be exactly `1`; lets the URL importer reach private addresses |
 | `SALT_UPDATE_CHECK` | empty | set to `0` to stop the daily check for a newer release |
+| `DWORKSPACE_STRICT_PROPS` | empty | set to `1` to refuse agent property writes that do not fit the database's schema, instead of writing them with a warning |
 
 Notes worth having before you hit them:
 
@@ -274,6 +275,13 @@ Notes worth having before you hit them:
   or a ticket system on your own network. It is deliberately a startup variable
   and not an API setting: whoever runs the service makes that decision, and an
   agent cannot. Leave it unset on anything reachable from outside.
+- **`DWORKSPACE_STRICT_PROPS` decides what an agent's stray property does.**
+  `set_properties`, `create_rows` and `create_page` check keys and option
+  values against the database's schema. By default a key or an option the
+  schema does not have is still written, and the agent gets a warning naming it
+  and the valid ones (see [set_properties](mcp-tools.md#set_properties)). With
+  `1` the call is refused and nothing is written. Read on every call, so a
+  restart is all a switch needs. Editing in the browser is not affected.
 - **Three limits are settings, not variables.** *Max. file size per upload (MB)*
   (1 to 2048, default 50), *Sign-in session length (days)* (1 to 365, default
   90) and *Public base URL (for links, mail, calendars)* all live in Instance

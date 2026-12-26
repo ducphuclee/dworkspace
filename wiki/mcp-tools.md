@@ -641,6 +641,12 @@ Three things decide where the proposed page lands. `parent_id` puts it under tha
 and if that page is a **database**, the new page is a **row** in it. With no
 parent, `workspace_id` decides; with neither, it lands in your only workspace.
 
+A row's `properties` are checked against the database's schema exactly as
+[set_properties](#set_properties) checks them: names become ids when exactly one
+matches, and a key or option the schema does not have is kept as given and
+listed in a `"warnings"` array beside the usual fields — or, on a server run
+with `DWORKSPACE_STRICT_PROPS=1`, refuses the call before anything is created.
+
 "Which may not be the one you meant" used to end that paragraph, because with
 several workspaces in reach the call fell back to a default and said nothing.
 It no longer falls back: `workspace_id` is required as soon as there is a choice,
@@ -1088,11 +1094,20 @@ found`, which only ever means the id is wrong or out of reach. Confirm the
 target with `get_collection` first if the id came from somewhere other than a
 listing.
 
-Returns `{"created":n,"ids":[…]}`. Errors: `rows must be a list of {title,
+Each row's `properties` are checked against the database's schema the way
+[set_properties](#set_properties) checks them, all rows **before** the first is
+created.
+
+Returns `{"created":n,"ids":[…]}`, plus `"warnings":[…]` beside them when a row
+wrote a key or an option the schema does not have — one line per problem,
+starting `row N ("title")`. Errors: `rows must be a list of {title,
 icon?, properties?}`; `rows is empty`; `at most 200 rows per call (got N) —
 split into batches`; `every row needs a title (row N is empty) — nothing was
-created`; `database "…" not found`. If a row fails partway through, the error
-says how many were created before it; those stay.
+created`; `row N ("…"): properties must be a JSON object — nothing was
+created`; `database "…" not found`; with `DWORKSPACE_STRICT_PROPS=1`,
+`properties do not fit the database schema, so nothing was changed`. If a row
+fails partway through, the error says how many were created before it; those
+stay.
 
 ### set_properties
 
@@ -1104,28 +1119,62 @@ says how many were created before it; those stay.
 A map of property id to value. **Field-level merge**: only the keys you send
 change, and a value of `null` clears one.
 
-Two conveniences, both of them from watching agents write perfectly reasonable
-JSON that then went quiet:
+**Checked against the database's schema.** The row's database decides which
+keys and which option values fit:
 
-- A select value written as its **name** becomes the option id. Written as
-  `{"status":"Planned"}` it is stored as `planned`. Unresolved, such values did
-  land in the row but no board column and no filter ever found them again.
+- A key or a select / multi-select value written by **name** becomes the id —
+  but only when exactly **one** property, or one option of that property, has
+  that id or name, ignoring case. `{"Status":"In progress"}` is stored as
+  `{"status":"in_progress"}`. Nothing looser: `"high"` is not `"urgent"`, and a
+  name two properties share is left alone. Unresolved names used to land in
+  the row where no board column, filter or view ever found them again.
 - A **list-shaped** property (relation, multi-select) written as a single
   value becomes a one-element list. `{"system":"abc"}` used to store literally
   like that: the row still grouped and still filtered, because both compare
   loosely, while every rollup and backrelation passed straight over it and the
   chip stayed blank on the card.
+- `null`, `""` and `[]` clear a select or multi-select and are always fine.
+
+A key or value that still does not fit — a key the database has no property
+for, a name several properties share, a value that is not one of the options —
+is handled one of two ways, chosen by whoever runs the server:
+
+- **warn** (the default): it is **written exactly as given**, and the answer
+  carries a warning after the usual sentence, which stays first and unchanged.
+  The call is not an error.
+
+  ```
+  Set 2 properties on row 3f…
+
+  WARNING: written as given, but not part of this database's schema, so no board, filter or view will find it:
+  - "high" is not an option of priority (Priority); options: urgent (Urgent), normal (Normal), someday (Someday). Add an option with update_schema first
+  - property "title" is not in this database; its properties: status (Status), priority (Priority), …
+  ```
+
+- **enforce** (`DWORKSPACE_STRICT_PROPS=1` on the server): the whole call is
+  refused with the same lines, and nothing is written.
+
+To use a new option, add it first with [update_schema](#update_schema). The
+same check runs on [create_rows](#create_rows) and on
+[create_page](#create_page) under a database (there the warnings come back as a
+`"warnings"` list beside the usual fields). Editing in the browser is not
+checked this way: picking a new option there adds it to the schema.
 
 An open board updates live, so a person watching sees the row move.
 
-Returns `Set N property/properties on row <id>`. Errors: `properties is
-required`; `properties must be a JSON object`; `page "…" not found`; `page "…"
-is in the trash`.
+Returns `Set N property/properties on row <id>`, followed by the warning when
+there is one. Errors: `properties is required`; `properties must be a JSON
+object`; `page "…" not found`; `page "…" is in the trash`; with
+`DWORKSPACE_STRICT_PROPS=1`, `properties do not fit the database schema, so
+nothing was changed:` and the lines above.
 
 There is also an undeclared batch form: an array under the key "updates", each
 entry `{page_id, properties}`, up to 200. Permissions for **all** of them are
-checked before the first change, so the call cannot leave a half-updated
-database. Because the parameter appears in no schema (and `page_id` and
+checked before the first change, and so is every row's fit with its schema,
+so the call cannot leave a half-updated database: with
+`DWORKSPACE_STRICT_PROPS=1` one row that does not fit refuses all of them. In
+warn mode the answer is `Updated properties on N row(s)` with the warning after
+it, each line starting `row <id>`. Because the parameter appears in no schema (and `page_id` and
 `properties` are both marked required), a strict client will not let you send
 it.
 

@@ -264,7 +264,7 @@ var mcpTools = []map[string]any{
 				"workspace_id":       map[string]any{"type": "string", "description": "Which workspace you are writing into. REQUIRED once you can reach more than one, even when a parent_id or page_id already implies it: you state which workspace you mean, the server checks it against where the target actually lives, and refuses if the two disagree. That check is the point — it catches the case where you resolved the right workspace but then picked an object from a similarly named one. Call list with kind=\"workspaces\" for the ids."},
 				"markdown":           map[string]any{"type": "string", "description": "Optional initial content as Markdown. " + pageLinkHint + " " + diagramHint},
 				"icon":               map[string]any{"type": "string", "description": "Optional emoji, \"lucide:Name\", \"mdi:Name\" or image URL"},
-				"properties":         map[string]any{"type": "object", "description": "Typed property values when creating a database row — same shape as set_properties. Call get_collection first for property ids."},
+				"properties":         map[string]any{"type": "object", "description": "Typed property values when creating a database row — same shape as set_properties, and checked the same way: names map to ids when exactly one matches, and what is not in the schema comes back in a \"warnings\" list (refused, nothing created, when the server runs with DWORKSPACE_STRICT_PROPS=1). Call get_collection first for property ids."},
 				"cover":              map[string]any{"type": "string", "description": coverHint},
 				"description":        map[string]any{"type": "string", "description": "Optional one-line summary, shown under the title."},
 				"tags":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional tags. Call list with kind=\"tags\" first and reuse what exists instead of inventing near-duplicates."},
@@ -337,7 +337,7 @@ var mcpTools = []map[string]any{
 	{
 		"name":        "set_properties",
 		"annotations": sets,
-		"description": "Set typed property values on a database row (a page that is a child of a database). Only the given properties are changed (field-level merge); set a value to null to clear it. Use get_collection first for property ids and select option ids.",
+		"description": "Set typed property values on a database row (a page that is a child of a database). Only the given properties are changed (field-level merge); set a value to null to clear it. Use get_collection first for property ids and select option ids. A key or option given by NAME is mapped to its id when exactly one property or option has that id or name (case-insensitive); nothing looser (\"high\" is not \"urgent\"). A key or option value that is not in the schema is still written, and a WARNING after the usual answer names it and lists the valid ones as id (Name): add the option with update_schema, or correct the value. On a server run with DWORKSPACE_STRICT_PROPS=1 such a call is refused instead and nothing is written.",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
 				"page_id":    map[string]any{"type": "string", "description": "The row (page) id"},
@@ -393,7 +393,7 @@ var mcpTools = []map[string]any{
 	{
 		"name":        "create_rows",
 		"annotations": adds,
-		"description": "Create many database rows in ONE call (max 200) instead of one call per row. Each row: {title, icon?, properties?}. Call get_collection first for property ids.",
+		"description": "Create many database rows in ONE call (max 200) instead of one call per row. Each row: {title, icon?, properties?}. Call get_collection first for property ids. Properties are checked like set_properties checks them: names map to ids when exactly one matches, and whatever is not in the schema comes back in a \"warnings\" list beside created/ids (refused before any row is created when the server runs with DWORKSPACE_STRICT_PROPS=1).",
 		"inputSchema": map[string]any{"type": "object",
 			"properties": map[string]any{
 				"page_id":      map[string]any{"type": "string", "description": "The database page id"},
@@ -1438,11 +1438,32 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 			input := proposalInput{ParentID: parent, WorkspaceID: workspaceID, Title: args.Title, Content: content,
 				Type: "doc", Icon: args.Icon, Cover: args.Cover, Description: args.Description, Props: "{}",
 				Tags: tags, Summary: "Agent created a new document.", FactReview: factReview, RelatedCandidates: related}
+			var propProblems []string
 			if len(args.Properties) > 0 {
 				if !json.Valid(args.Properties) {
 					return "", fmt.Errorf("properties must be valid JSON")
 				}
 				input.Props = string(args.Properties)
+				// Under a database the new row's properties are checked like
+				// set_properties checks them (mcp_props_schema.go).
+				var patch map[string]json.RawMessage
+				if json.Unmarshal(args.Properties, &patch) == nil && patch != nil {
+					if propProblems = s.checkPropPatch(parentID, patch); len(propProblems) > 0 && strictProps() {
+						return "", propRefusal(propProblems)
+					}
+					if b, err := json.Marshal(patch); err == nil {
+						input.Props = string(b)
+					}
+				}
+			}
+			// The usual answer, with the warnings beside its fields.
+			outcome := func(p pageChangeProposal, message string) (string, error) {
+				out := s.mcpWriteOutcome(p, message)
+				if len(propProblems) > 0 {
+					out["warnings"] = propProblems
+				}
+				b, err := json.Marshal(out)
+				return string(b), err
 			}
 			if args.Summary != "" {
 				input.Summary = args.Summary
@@ -1453,14 +1474,14 @@ func (s *Server) mcpCall(u *user, name string, rawArgs json.RawMessage, publicBa
 					return "", err
 				}
 				s.audit("agent", u.ID, u.Name+" (MCP)", "create_page", p.PageID, workspaceID, p.ProposedTitle)
-				return s.mcpWriteOutcomeJSON(p, "Page created directly: you are an admin of this workspace.")
+				return outcome(p, "Page created directly: you are an admin of this workspace.")
 			}
 			p, err := s.createPageProposal(u, input)
 			if err != nil {
 				return "", err
 			}
 			s.audit("agent", u.ID, u.Name+" (MCP)", "proposal_created", "", workspaceID, p.ID+": "+p.Summary)
-			return s.mcpWriteOutcomeJSON(p, "CREATED PROPOSAL awaiting human review. No canonical page exists until Publish.")
+			return outcome(p, "CREATED PROPOSAL awaiting human review. No canonical page exists until Publish.")
 		case "update_page":
 			// Moving and favouriting are metadata changes and used to be tools of
 			// their own. Order matters: move first, so a failed move does not leave

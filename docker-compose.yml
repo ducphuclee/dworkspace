@@ -11,7 +11,7 @@
 # reproducible instead of "whatever :latest meant at pull time".
 services:
   dworkspace:
-    image: ghcr.io/ducphuclee/dworkspace@sha256:665fed53f2d8fe6d634ed9db572fcdd9f447051cba562842c62f050502f7d31e
+    image: ghcr.io/ducphuclee/dworkspace@sha256:72d3b4c87f154b659a188a3c99048da23c47a0051b3bb0685dba7456afae139b
     restart: unless-stopped
     # Coolify's proxy reaches the container over the internal network, so the
     # port is exposed but not published on the host. Set the domain on this

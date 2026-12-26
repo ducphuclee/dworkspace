@@ -236,3 +236,23 @@ func TestStrictPropsRefusesTheWholeCall(t *testing.T) {
 		t.Error("enforce: create_page created the page anyway")
 	}
 }
+
+// Cleaning up is removing what does not belong: {"title": null} has to work
+// in enforce mode too, and {"Status": null} removes the stray "Status" key a
+// past agent wrote, not the real status beside it. A null never maps by name.
+func TestAStrayKeyCanBeRemoved(t *testing.T) {
+	for _, strict := range []string{"", "1"} {
+		t.Run("strict="+strict, func(t *testing.T) {
+			t.Setenv("DWORKSPACE_STRICT_PROPS", strict)
+			f := newPropsFixture(t)
+			f.s.db.Exec(`UPDATE pages SET props = '{"status":"todo","Status":"Done","title":"x"}' WHERE id = ?`, f.row)
+			out, isErr := f.callMCP(t, "set_properties", `{"page_id":"`+f.row+`","properties":{"Status":null,"title":null}}`)
+			if isErr || out != "Set 2 properties on row "+f.row {
+				t.Errorf("removing stray keys: %v %q", isErr, out)
+			}
+			if p := f.props(t, f.row); p["status"] != "todo" || p["Status"] != nil || p["title"] != nil {
+				t.Errorf("after removing stray keys: %v", p)
+			}
+		})
+	}
+}

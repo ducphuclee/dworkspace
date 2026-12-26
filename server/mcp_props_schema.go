@@ -203,6 +203,13 @@ func (s *Server) checkPropPatch(collectionID string, patch map[string]json.RawMe
 	// as they are: which of the two was meant is not something to guess.
 	target := map[string][]string{} // property id -> the keys naming it
 	for _, k := range keys {
+		// A null removes exactly the key given, and never maps by name. That
+		// is how what does not belong is cleaned up: {"title": null} removes a
+		// stray key, in enforce mode too, and {"Status": null} removes the
+		// stray "Status" a past agent wrote, not the real status beside it.
+		if _, isID := ps.byID[k]; !isID && strings.TrimSpace(string(patch[k])) == "null" {
+			continue
+		}
 		p, matches := ps.resolveKey(k)
 		switch {
 		case p != nil:

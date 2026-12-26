@@ -1150,6 +1150,10 @@ keys and which option values fit:
   loosely, while every rollup and backrelation passed straight over it and the
   chip stayed blank on the card.
 - `null`, `""` and `[]` clear a select or multi-select and are always fine.
+- A key sent as `null` is removed **exactly as written** and never mapped by
+  name, so it is also how a stray key is cleaned up, in both modes:
+  `{"title": null}` removes a stray `title`, and `{"Status": null}` removes a
+  stray `Status` without touching the real `status` beside it.
 
 A key or value that still does not fit — a key the database has no property
 for, a name several properties share, a value that is not one of the options —

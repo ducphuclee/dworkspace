@@ -717,7 +717,7 @@
       ],
       "takenAt": {
         "web/src/components/AgentConnect.tsx": "ab8005554d6f",
-        "server/mcp.go": "a31144d7a45c",
+        "server/mcp.go": "65b252ba8b1e",
         "web/src/theme.css": "6a5de72d7e2c"
       },
       "element": ".dialog"
